@@ -9,14 +9,15 @@ namespace NeonCity
     {
         [SerializeField] private NeonCityConfig config;
 
-        // Assigned by Tools > Neon City > Build Scene so the shaders are included
-        // in player builds. Left empty, they are looked up by name instead.
-        [SerializeField] private Shader outlineShader;
-        [SerializeField] private Shader groundShader;
-        [SerializeField] private Shader propShader;
+        // Assigned by Tools > Neon City > Build Scene so the shaders and fonts
+        // are included in player builds. Left empty, they are looked up instead.
+        [SerializeField] private NeonCityAssets assets = new NeonCityAssets();
 
         private Camera mainCamera;
         private NeonCityWorld world;
+        private NeonCityGame game;
+        private NeonCityAtmosphere atmosphere;
+        private NeonCityHud hud;
         private float attractTime;
         private float attractDistance;
         private float attractYaw = 90f;
@@ -35,12 +36,36 @@ namespace NeonCity
                                "in the Editor, then press Play.");
             }
 
+            if (assets == null) assets = new NeonCityAssets();
+            assets.ResolveMissing();
+
             mainCamera = CreateCamera();
-            CreateVolume();
+
+            NeonCityLights lights = gameObject.AddComponent<NeonCityLights>();
+            lights.Initialize(config);
+
             world = gameObject.AddComponent<NeonCityWorld>();
-            world.Initialize(config, outlineShader, groundShader, propShader);
-            NeonCityGame game = gameObject.AddComponent<NeonCityGame>();
-            game.Initialize(config, world, this, mainCamera);
+            world.Initialize(config, assets.OutlineShader, assets.GroundShader, assets.PropShader);
+
+            atmosphere = gameObject.AddComponent<NeonCityAtmosphere>();
+            atmosphere.Initialize(config, world, mainCamera, assets);
+
+            NeonCityReflection reflection = gameObject.AddComponent<NeonCityReflection>();
+            reflection.Initialize(config, mainCamera);
+
+            NeonCitySigns signs = gameObject.AddComponent<NeonCitySigns>();
+            signs.Initialize(config, world, lights, atmosphere, mainCamera, assets.SignShader);
+
+            game = gameObject.AddComponent<NeonCityGame>();
+            game.Initialize(config, world, this, lights, mainCamera);
+
+            NeonCityDematerializer dematerializer = gameObject.AddComponent<NeonCityDematerializer>();
+            dematerializer.Initialize(config, world, lights, game, mainCamera,
+                                      assets.DematerializeShader);
+
+            hud = gameObject.AddComponent<NeonCityHud>();
+            hud.Initialize(config, world, game, mainCamera, assets);
+
             UpdateAttractCamera(0f);
         }
 
@@ -61,43 +86,38 @@ namespace NeonCity
             camera.nearClipPlane = 0.12f;
             camera.farClipPlane = 1600f;
             camera.backgroundColor = Color.black;
-            camera.clearFlags = CameraClearFlags.SolidColor;
+            // The sky material is assigned by NeonCityAtmosphere.
+            camera.clearFlags = CameraClearFlags.Skybox;
             camera.allowHDR = true;
+            camera.allowMSAA = false;
             cameraObject.AddComponent<AudioListener>();
 
             UniversalAdditionalCameraData cameraData =
                 cameraObject.AddComponent<UniversalAdditionalCameraData>();
             cameraData.renderPostProcessing = true;
             cameraData.renderShadows = false;
+            cameraData.dithering = true;
+            cameraData.stopNaN = true;
+            // The lines are anti-aliased in the shaders. SMAA cleans up the
+            // silhouettes of the lit surfaces without smearing the lines.
+            cameraData.antialiasing = config.AntiAliasing
+                ? AntialiasingMode.SubpixelMorphologicalAntiAliasing
+                : AntialiasingMode.None;
+            cameraData.antialiasingQuality = AntialiasingQuality.High;
             return camera;
-        }
-
-        private void CreateVolume()
-        {
-            GameObject volumeObject = new GameObject("Neon Post Process");
-            volumeObject.transform.SetParent(transform);
-            Volume volume = volumeObject.AddComponent<Volume>();
-            volume.isGlobal = true;
-            VolumeProfile profile = ScriptableObject.CreateInstance<VolumeProfile>();
-            volume.profile = profile;
-
-            Bloom bloom = profile.Add<Bloom>(true);
-            bloom.threshold.Override(0f);
-            bloom.intensity.Override(config.Bloom);
-            bloom.scatter.Override(0.7f);
-
-            Tonemapping tonemapping = profile.Add<Tonemapping>(true);
-            tonemapping.mode.Override(TonemappingMode.Neutral);
-
-            Vignette vignette = profile.Add<Vignette>(true);
-            vignette.intensity.Override(0.22f);
-            vignette.smoothness.Override(0.7f);
         }
 
         private void Update()
         {
             if (!PlayerControlled)
                 UpdateAttractCamera(Time.deltaTime);
+
+            // Screen-edge alarm strengths from the design: hunted, spotted, busted.
+            float alert = 0f;
+            if (game.Mode == NeonGameMode.Busted) alert = 1f;
+            else if (game.Hunted) alert = game.Spotted ? 0.8f : 0.35f;
+            atmosphere.SetAlert(alert);
+            hud.SetAlert(alert);
         }
 
         /// <summary>

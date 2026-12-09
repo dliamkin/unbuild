@@ -5,7 +5,12 @@ using UnityEngine.Rendering;
 
 namespace NeonCity
 {
-    /// <summary>One box in an instance buffer. Matches InstanceData in NeonOutlineBox.shader.</summary>
+    /// <summary>
+    /// One box in an instance buffer. Matches InstanceData in NeonOutlineBox.shader.
+    /// MinAndColor.w is a brick's palette index, or ColorIndex + 8 * AccentIndex for
+    /// a whole part drawn as one box. SizeAndFx.w is 1 for the dark core that fills
+    /// a part behind its bricks and 0 otherwise.
+    /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct BoxInstance
     {
@@ -39,12 +44,27 @@ namespace NeonCity
         private const int BlocksPerSide = 5;
         private const float GroundExtent = 3000f;
 
+        // A part the player has taken bricks from keeps drawing brick by brick
+        // out to this distance, so its holes do not close when it would
+        // otherwise collapse to a single box. Further away a hole is barely
+        // darker than the wall round it, so nothing is seen to close.
+        private const float HoleLodDistance = 160f;
+
+        // Lights are chosen up to the light view distance from the viewer and
+        // shine up to their range beyond it. Walls further away than that plus
+        // this margin, which covers the longest range, skip the light loop.
+        private const float LightReachMargin = 50f;
+
+        // Unity's default layer. The street reflection draws it too.
+        private const int CityLayer = 0;
+
         private static readonly int InstancesId = Shader.PropertyToID("_Instances");
         private static readonly int ModeId = Shader.PropertyToID("_Mode");
         private static readonly int BuildingMinId = Shader.PropertyToID("_BuildingMin");
         private static readonly int BuildingMaxId = Shader.PropertyToID("_BuildingMax");
+        private static readonly int PartColorsId = Shader.PropertyToID("_PartColors");
+        private static readonly int LightReachId = Shader.PropertyToID("_LightReach");
         private static readonly int PaletteId = Shader.PropertyToID("_Palette");
-        private static readonly int CameraWorldPositionId = Shader.PropertyToID("_CameraWorldPosition");
         private static readonly int GlowRangeId = Shader.PropertyToID("_GlowRange");
         private static readonly int DistantFloorId = Shader.PropertyToID("_DistantFloor");
         private static readonly int LineWidthId = Shader.PropertyToID("_LineWidth");
@@ -57,6 +77,10 @@ namespace NeonCity
         private static readonly int LaneColorId = Shader.PropertyToID("_LaneColor");
         private static readonly int BlockPitchId = Shader.PropertyToID("_BlockPitch");
         private static readonly int CityLimitId = Shader.PropertyToID("_CityLimit");
+        private static readonly int ViewerPosId = Shader.PropertyToID("_NeonViewerPos");
+        private static readonly int NeonGainId = Shader.PropertyToID("_NeonGain");
+        private static readonly int NeonSurfaceId = Shader.PropertyToID("_NeonSurface");
+        private static readonly int NeonWindowGlowId = Shader.PropertyToID("_NeonWindowGlow");
 
         private static readonly Vector4[][] Palettes =
         {
@@ -91,6 +115,7 @@ namespace NeonCity
         private Material groundMaterial;
         private ComputeBuffer lodBuffer;
         private BoxInstance[] lodData;
+        private readonly BoxInstance[] coreScratch = new BoxInstance[1];
         private MaterialPropertyBlock lodProperties;
         private bool initialized;
 
@@ -112,6 +137,8 @@ namespace NeonCity
             groundMesh = CreateGroundMesh();
             boxMaterial = CreateMaterial(outlineShader, "NeonCity/OutlineBox");
             groundMaterial = CreateMaterial(groundShader, "NeonCity/Ground");
+            // After the buildings, so the depth test rejects the street they hide.
+            groundMaterial.renderQueue = 2050;
             PropMaterial = CreateMaterial(propShader, "NeonCity/Prop");
             GenerateCity();
             CreateLodBuffer();
@@ -218,6 +245,39 @@ namespace NeonCity
             };
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        /// <summary>Integer hash. Mirrors NeonHash in NeonCommon.hlsl bit for bit.</summary>
+        public static uint Hash(uint x)
+        {
+            unchecked
+            {
+                x ^= x >> 16;
+                x *= 0x7feb352dU;
+                x ^= x >> 15;
+                x *= 0x846ca68bU;
+                x ^= x >> 16;
+                return x;
+            }
+        }
+
+        /// <summary>Hash of a brick's integer world position. Mirrors NeonHash3.</summary>
+        public static uint Hash(int x, int y, int z)
+        {
+            unchecked
+            {
+                return Hash((uint)x + Hash((uint)y + Hash((uint)z + 0x9e3779b9U)));
+            }
+        }
+
+        /// <summary>
+        /// Whether the brick whose minimum corner is at this position is lit glass.
+        /// Mirrors NeonBrickIsWindow, so the shader finds the same bricks on parts
+        /// that are drawn as a single box.
+        /// </summary>
+        public static bool IsWindowBrick(int x, int y, int z)
+        {
+            return (Hash(x, y, z) & 0xFFFFu) < 3932u;
         }
 
         private float Next()
@@ -344,8 +404,8 @@ namespace NeonCity
             {
                 lodData[i] = new BoxInstance
                 {
-                    MinAndColor = new Vector4(parts[i].Min.x, parts[i].Min.y,
-                                              parts[i].Min.z, parts[i].ColorIndex),
+                    MinAndColor = new Vector4(parts[i].Min.x, parts[i].Min.y, parts[i].Min.z,
+                                              parts[i].ColorIndex + 8 * parts[i].AccentIndex),
                     SizeAndFx = parts[i].Size
                 };
             }
@@ -399,22 +459,38 @@ namespace NeonCity
                 }
             }
 
+            // The walls are one brick thick. One more box fills the space behind
+            // them, so a hole shows a dark interior instead of the sky. It sits
+            // after the bricks: buffer index and brick index stay the same.
+            coreScratch[0] = new BoxInstance
+            {
+                MinAndColor = new Vector4(part.Min.x + 1f, part.Min.y, part.Min.z + 1f,
+                                          part.ColorIndex),
+                SizeAndFx = new Vector4(part.Width - 2, part.Height, part.Depth - 2, 1f)
+            };
+
             part.BricksGenerated = true;
-            part.BrickBuffer = new ComputeBuffer(brickCount, BoxInstance.Stride);
-            part.BrickBuffer.SetData(part.Bricks);
+            part.BrickBuffer = new ComputeBuffer(brickCount + 1, BoxInstance.Stride);
+            part.BrickBuffer.SetData(part.Bricks, 0, 0, brickCount);
+            part.BrickBuffer.SetData(coreScratch, 0, brickCount, 1);
 
             part.BrickProperties = new MaterialPropertyBlock();
             part.BrickProperties.SetBuffer(InstancesId, part.BrickBuffer);
             part.BrickProperties.SetFloat(ModeId, 0f);
             part.BrickProperties.SetVector(BuildingMinId, part.Min);
             part.BrickProperties.SetVector(BuildingMaxId, part.Min + part.Size);
+            part.BrickProperties.SetVector(PartColorsId,
+                new Vector4(part.ColorIndex, part.AccentIndex, 0f, 0f));
         }
 
         private void AddBrick(BuildingPart part, int index, float x, float y, float z,
                               float sizeX, float sizeZ)
         {
-            bool secondHue = random.NextDouble() < 0.06;
-            int colorIndex = secondHue ? part.AccentIndex : part.ColorIndex;
+            // Glass bricks carry the part's second hue. The choice depends on the
+            // position alone, never on the order in which parts are generated.
+            bool window = IsWindowBrick(Mathf.FloorToInt(x + 0.5f), Mathf.FloorToInt(y + 0.5f),
+                                        Mathf.FloorToInt(z + 0.5f));
+            int colorIndex = window ? part.AccentIndex : part.ColorIndex;
             part.Bricks[index] = new BoxInstance
             {
                 MinAndColor = new Vector4(x, y, z, colorIndex),
@@ -523,11 +599,21 @@ namespace NeonCity
         {
             Vector4[] palette = Palette;
 
-            boxMaterial.SetVectorArray(PaletteId, palette);
-            boxMaterial.SetFloat(BeltSpacingId, Config.BeltSpacing);
-            SetGlowProperties(boxMaterial, cameraPosition);
-            SetGlowProperties(PropMaterial, cameraPosition);
-            SetGlowProperties(groundMaterial, cameraPosition);
+            // Read by every shader through NeonCommon.hlsl.
+            Shader.SetGlobalVectorArray(PaletteId, palette);
+            Shader.SetGlobalVector(ViewerPosId, cameraPosition);
+            Shader.SetGlobalFloat(GlowRangeId, Config.GlowRange);
+            Shader.SetGlobalFloat(DistantFloorId, Config.DistantFloor);
+            Shader.SetGlobalFloat(LineWidthId, Config.LineWidth);
+            Shader.SetGlobalFloat(PixelMinId, Config.PixelMin);
+            Shader.SetGlobalFloat(PixelMaxId, Config.PixelMax);
+            Shader.SetGlobalFloat(BeltSpacingId, Config.BeltSpacing);
+            Shader.SetGlobalFloat(NeonGainId, Config.NeonGain);
+            Shader.SetGlobalFloat(NeonSurfaceId, Config.SurfaceLight);
+            Shader.SetGlobalFloat(NeonWindowGlowId, Config.WindowGlow);
+
+            boxMaterial.SetFloat(LightReachId,
+                Config.LocalLights ? Config.LightViewDistance + LightReachMargin : 0f);
 
             groundMaterial.SetVector(GridColorOneId, palette[1]);
             groundMaterial.SetVector(GridColorTwoId, palette[2]);
@@ -535,16 +621,6 @@ namespace NeonCity
             groundMaterial.SetVector(LaneColorId, palette[5]);
             groundMaterial.SetFloat(BlockPitchId, Config.BlockPitch);
             groundMaterial.SetFloat(CityLimitId, 300f);
-        }
-
-        private void SetGlowProperties(Material material, Vector3 cameraPosition)
-        {
-            material.SetVector(CameraWorldPositionId, cameraPosition);
-            material.SetFloat(GlowRangeId, Config.GlowRange);
-            material.SetFloat(DistantFloorId, Config.DistantFloor);
-            material.SetFloat(LineWidthId, Config.LineWidth);
-            material.SetFloat(PixelMinId, Config.PixelMin);
-            material.SetFloat(PixelMaxId, Config.PixelMax);
         }
 
         private void LateUpdate()
@@ -559,15 +635,18 @@ namespace NeonCity
 
             // Parts within the LOD distance draw as individual bricks. Everything
             // else draws as one box per part, from a single instance buffer in
-            // which the brick-mode parts are collapsed to zero size.
+            // which the brick-mode parts are collapsed to zero size. The shader
+            // fades all brick-only detail out by the LOD distance and rebuilds
+            // the brick pattern on the boxes, so the switch is not visible.
             float lodDistance = Mathf.Clamp(3.5f * Config.GlowRange, 40f, 90f);
+            float holeDistance = Mathf.Max(lodDistance, HoleLodDistance);
             bool lodChanged = false;
 
             for (int i = 0; i < parts.Count; i++)
             {
                 BuildingPart part = parts[i];
-                bool drawAsBricks =
-                    part.Bounds.SqrDistance(cameraPosition) <= lodDistance * lodDistance;
+                float reach = part.RemovedCount > 0 ? holeDistance : lodDistance;
+                bool drawAsBricks = part.Bounds.SqrDistance(cameraPosition) <= reach * reach;
 
                 if (drawAsBricks != part.DrawnAsBricks)
                 {
@@ -580,18 +659,20 @@ namespace NeonCity
                 EnsureBricks(part);
                 RenderParams brickParams = new RenderParams(boxMaterial)
                 {
+                    layer = CityLayer,
                     worldBounds = part.Bounds,
                     matProps = part.BrickProperties,
                     shadowCastingMode = ShadowCastingMode.Off,
                     receiveShadows = false
                 };
-                Graphics.RenderMeshPrimitives(brickParams, unitCube, 0, part.Bricks.Length);
+                Graphics.RenderMeshPrimitives(brickParams, unitCube, 0, part.Bricks.Length + 1);
             }
 
             if (lodChanged) lodBuffer.SetData(lodData);
 
             RenderParams lodParams = new RenderParams(boxMaterial)
             {
+                layer = CityLayer,
                 worldBounds = new Bounds(new Vector3(0f, 80f, 0f), new Vector3(700f, 200f, 700f)),
                 matProps = lodProperties,
                 shadowCastingMode = ShadowCastingMode.Off,
@@ -599,8 +680,10 @@ namespace NeonCity
             };
             Graphics.RenderMeshPrimitives(lodParams, unitCube, 0, parts.Count);
 
+            // The street reflection is rendered from below, so it must not see the street.
             RenderParams groundParams = new RenderParams(groundMaterial)
             {
+                layer = NeonLayers.PlayerViewOnly,
                 worldBounds = new Bounds(Vector3.zero,
                     new Vector3(GroundExtent * 2f, 1f, GroundExtent * 2f)),
                 shadowCastingMode = ShadowCastingMode.Off,

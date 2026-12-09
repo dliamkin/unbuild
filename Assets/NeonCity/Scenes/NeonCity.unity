@@ -119,7 +119,7 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
---- !u!1 &1572326887
+--- !u!1 &2018436322
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -127,8 +127,8 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 1572326889}
-  - component: {fileID: 1572326888}
+  - component: {fileID: 2018436324}
+  - component: {fileID: 2018436323}
   m_Layer: 0
   m_Name: NeonCity Bootstrap
   m_TagString: Untagged
@@ -136,29 +136,42 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &1572326888
+--- !u!114 &2018436323
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1572326887}
+  m_GameObject: {fileID: 2018436322}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 2fe7d1076382aaa4e9c10e7964c36d92, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::NeonCity.NeonCityBootstrap
-  config: {fileID: 0}
-  outlineShader: {fileID: 4800000, guid: 8e2b9082c07a9cb438efe7ecb8fe7e13, type: 3}
-  groundShader: {fileID: 4800000, guid: e00b329300d3c4643ad55a732fe398c4, type: 3}
-  propShader: {fileID: 4800000, guid: aba1c76b6d081b34bb60a9060d0d1dce, type: 3}
---- !u!4 &1572326889
+  config: {fileID: 11400000, guid: 3c2cafbfa651df84f9d15dbec35a6f71, type: 2}
+  assets:
+    OutlineShader: {fileID: 4800000, guid: 8e2b9082c07a9cb438efe7ecb8fe7e13, type: 3}
+    GroundShader: {fileID: 4800000, guid: e00b329300d3c4643ad55a732fe398c4, type: 3}
+    PropShader: {fileID: 4800000, guid: aba1c76b6d081b34bb60a9060d0d1dce, type: 3}
+    SkyShader: {fileID: 4800000, guid: 03128605ef904934f9f29ea6723522da, type: 3}
+    RainShader: {fileID: 4800000, guid: 1dec719c0b108c84883c90607fd466a0, type: 3}
+    SignShader: {fileID: 4800000, guid: 879fe2ad71fae704684e80944f8f65a0, type: 3}
+    DematerializeShader: {fileID: 4800000, guid: 8f73fec4a475e34428773528c06a5207, type: 3}
+    HudCompositeShader: {fileID: 4800000, guid: ac933c04998401a438e9c39e8ac2677c, type: 3}
+    OxaniumLight: {fileID: 12800000, guid: 5bfa404b10553204cb37ad5fdcc079fe, type: 3}
+    OxaniumRegular: {fileID: 12800000, guid: df5ed8dfba5f3aa46883b4756c96dd1e, type: 3}
+    OxaniumMedium: {fileID: 12800000, guid: 7cd2c8e94459c6c4a8065909357f51eb, type: 3}
+    OxaniumSemiBold: {fileID: 12800000, guid: 5aedd1c99ccdf0f43a0bafab475f6256, type: 3}
+    MonoRegular: {fileID: 12800000, guid: a3f875e2d37874c4ca1d6f968442e940, type: 3}
+    MonoMedium: {fileID: 12800000, guid: 5fe14d84a201dbf4f84f0b76af9a6ba7, type: 3}
+    HudPanel: {fileID: 11400000, guid: b2e3ae8541deeb84eb54829050ccd4aa, type: 2}
+--- !u!4 &2018436324
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1572326887}
+  m_GameObject: {fileID: 2018436322}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
@@ -171,4 +184,4 @@ Transform:
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
-  - {fileID: 1572326889}
+  - {fileID: 2018436324}
