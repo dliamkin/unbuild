@@ -88,9 +88,19 @@ namespace NeonCity
         private const string StatusRumors = "RUMORS SPREADING";
         private const string StatusReported = "REPORTED";
         private const string HuntInbound = "PATROL INBOUND";
+        private const string HuntTracking = "ON YOUR TRAIL";
         private const string HuntSpotted = "SPOTTED";
+        private const string HuntSearching = "SEARCHING";
+        private const string SubInbound = "GET OFF THE STREET";
+        private const string SubTracking = "BREAK AWAY OR HIDE";
+        private const string SubHidden = "KEEP STILL";
+        private const string SubSpotted = "BREAK LINE OF SIGHT";
+        private const string SubFound = "THEY SAW YOU CLIMB IN";
+        private const string LabelTake = "TAKE";
+        private const string LabelHide = "HIDE";
         private const string HintCalm = "WASD MOVE · SHIFT RUN · CLICK / E TAKE BRICK · TAB INVENTORY";
-        private const string HintHunted = "WAIT UNTIL UNSEEN · BURROW INSIDE TO HIDE";
+        private const string HintHunted = "CARS KEEP TO THE STREET · E AT A DUMPSTER TO HIDE";
+        private const string HintHidden = "E CLIMB OUT · MOUSE LOOK";
 
         // Every text that changes while playing comes from a table, so a
         // running game never builds strings.
@@ -98,12 +108,15 @@ namespace NeonCity
         private static readonly string[] PercentText = Table(101, "", "D3", "");
         private static readonly string[] LockText = Table(101, "LOCK ", "D3", "");
         private static readonly string[] DeltaText = Table(41, "+", "D2", "");
-        private static readonly string[] StayHiddenText = Table(13, "STAY HIDDEN · ", "D0", "s");
+        private static readonly string[] StayHiddenText = Table(13, "STAY OUT OF SIGHT · ", "D0", "s");
         private static readonly string[] WatcherText = Table(49, "EYES ON YOU · ", "D0", "");
         private static readonly string[] StatusText =
             { StatusUnnoticed, StatusOff, StatusRumors, StatusReported };
         private static readonly string[][] StatusScramble = ScrambleTable(StatusText);
-        private static readonly string[] HuntText = { HuntInbound, HuntSpotted };
+        // In the order of NeonHuntState, without None.
+        private static readonly string[] HuntText =
+            { HuntInbound, HuntTracking, HuntSpotted, HuntSearching };
+        private static readonly string[] HintText = { HintCalm, HintHunted, HintHidden };
         private static readonly string[][] HuntScramble = ScrambleTable(HuntText);
 
         private NeonCityConfig config;
@@ -220,7 +233,9 @@ namespace NeonCity
         private float huntTitleStart = -1000f;
         private int huntTitleFrame = -1;
         private int shownExit = -1;
-        private bool shownSpottedSub;
+        private NeonHuntState shownHuntState;
+        private bool shownFound;
+        private bool shownHidden;
         private int shownLock = -1;
         private float shownLockPulse = -1f;
 
@@ -233,7 +248,7 @@ namespace NeonCity
         private Plate hintPlate;
         private Fader hintFade;
         private Label hintText;
-        private bool shownHuntedHint;
+        private int shownHint = -1;
         private float hintStart;
 
         // Inventory.
@@ -874,7 +889,7 @@ namespace NeonCity
             centre.Add(crosshair);
             crosshairFade = new Fader(crosshair);
 
-            takeLabel = Text(centre, oxSemiBold, 12f, Color.white, 3.6f, "TAKE");
+            takeLabel = Text(centre, oxSemiBold, 12f, Color.white, 3.6f, LabelTake);
             takeLabel.style.position = Position.Absolute;
             takeLabel.style.left = Length.Percent(50f);
             takeLabel.style.top = Length.Percent(50f);
@@ -1225,7 +1240,7 @@ namespace NeonCity
 
         private void RefreshPill(float now, bool snap)
         {
-            int watchers = Mathf.Max(0, game.ActiveWatcherCount);
+            int watchers = Mathf.Max(0, game.EyesOnPlayer);
             if (watchers != shownWatchers)
             {
                 bool wasWatched = shownWatchers > 0;
@@ -1286,8 +1301,8 @@ namespace NeonCity
                 return;
             }
 
-            bool spotted = game.Spotted;
-            int title = spotted ? 1 : 0;
+            NeonHuntState state = game.HuntState;
+            int title = Mathf.Clamp((int)state - 1, 0, HuntText.Length - 1);
             if (title != huntTitleIndex)
             {
                 huntTitleIndex = title;
@@ -1301,12 +1316,26 @@ namespace NeonCity
                 huntTitle.text = frame < 0 ? HuntText[title] : HuntScramble[title][frame];
             }
 
-            int exit = spotted ? -1 : Mathf.Clamp(Mathf.CeilToInt(game.HuntExitTimer), 0, StayHiddenText.Length - 1);
-            if (exit != shownExit || spotted != shownSpottedSub || frame != -1)
+            // The countdown only shows while it runs.
+            bool searching = state == NeonHuntState.Searching;
+            bool found = game.HideCompromised;
+            bool hidden = game.Hidden;
+            int exit = searching
+                ? Mathf.Clamp(Mathf.CeilToInt(game.HuntExitTimer), 0, StayHiddenText.Length - 1)
+                : -1;
+            if (exit != shownExit || state != shownHuntState || found != shownFound ||
+                hidden != shownHidden || frame != -1)
             {
                 shownExit = exit;
-                shownSpottedSub = spotted;
-                string sub = spotted ? "BREAK LINE OF SIGHT" : StayHiddenText[exit];
+                shownHuntState = state;
+                shownFound = found;
+                shownHidden = hidden;
+                string sub = searching ? StayHiddenText[exit]
+                    : found ? SubFound
+                    : state == NeonHuntState.Spotted ? SubSpotted
+                    : hidden ? SubHidden
+                    : state == NeonHuntState.Tracking ? SubTracking
+                    : SubInbound;
                 if (!ReferenceEquals(huntSub.text, sub)) huntSub.text = sub;
             }
 
@@ -1330,17 +1359,25 @@ namespace NeonCity
 
         private void RefreshCrosshair(float now, float deltaTime, NeonGameMode mode, bool snap)
         {
-            bool aiming = mode == NeonGameMode.Play && !game.InventoryOpen;
+            // No crosshair inside a dumpster: there is nothing to aim at.
+            bool aiming = mode == NeonGameMode.Play && !game.InventoryOpen && !game.Hidden;
             if (bootDone) crosshairFade.Set(aiming ? 1f : 0f);
 
             bool canTake = aiming && game.TargetPart != null;
+            bool canHide = aiming && game.AimingAtDumpster;
+            bool canAct = canTake || canHide;
+            if (canAct)
+            {
+                string label = canHide ? LabelHide : LabelTake;
+                if (!ReferenceEquals(takeLabel.text, label)) takeLabel.text = label;
+            }
             float sinceTake = now - game.LastTakeTime;
             float coolDown = Mathf.Max(config.TakeCooldown, 0.01f);
             bool ready = sinceTake >= coolDown;
 
             // The ticks close in on a brick, jump apart on a take and return
             // exactly when the tool is ready again.
-            float rest = canTake ? 6f : 9f;
+            float rest = canAct ? 6f : 9f;
             float gap;
             if (!ready && sinceTake >= 0f)
             {
@@ -1351,8 +1388,8 @@ namespace NeonCity
                 gap = snap ? rest : Mathf.MoveTowards(crosshairGap, rest, deltaTime * (3f / 0.06f));
             }
             crosshairGap = gap;
-            crosshair.Set(gap, canTake ? Color.white : WithAlpha(Ink, LightAlpha(0.7f)));
-            takeFade.Set(canTake ? (ready ? 1f : 0.45f) : 0f);
+            crosshair.Set(gap, canAct ? Color.white : WithAlpha(Ink, LightAlpha(0.7f)));
+            takeFade.Set(canHide ? 1f : canTake ? (ready ? 1f : 0.45f) : 0f);
         }
 
         private float HintOpacity(float now)
@@ -1362,11 +1399,11 @@ namespace NeonCity
 
         private void RefreshHint(float now, bool snap)
         {
-            bool hunted = game.Hunted;
-            if (hunted != shownHuntedHint || snap)
+            int hint = game.Hidden ? 2 : game.Hunted ? 1 : 0;
+            if (hint != shownHint || snap)
             {
-                shownHuntedHint = hunted;
-                hintText.text = hunted ? HintHunted : HintCalm;
+                shownHint = hint;
+                hintText.text = HintText[hint];
                 hintStart = now;
                 hintPlate.MarkDirtyRepaint();
             }

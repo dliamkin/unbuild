@@ -27,11 +27,24 @@ The scene holds a single bootstrap object. The city, camera, post-processing and
 | W A S D or arrow keys | Move |
 | Shift | Run |
 | Left click or E | Take the brick under the crosshair |
+| E at a dumpster | Climb in to hide. E again climbs out |
 | Tab | Inventory |
 
 ## How it plays
 
 Citizens walk the streets. If one sees you take a brick, suspicion rises, and enough of it brings a patrol. Wait until nobody is watching, or break line of sight, before you take the next one.
+
+Patrol cars keep to the street. They follow the lanes, turn at the crossings and cannot enter an alley. Go where a car cannot and it pulls up at the kerb, an officer gets out and runs after you along the way you went, a little faster than you can run. Being seen does not end the run; being caught does.
+
+Out of sight, the patrol only knows where your trail leads, and after a few seconds not even that. Dumpsters stand in the alleys. Climb into one unseen and the officers search the place where your trail ends, give up and drive off. Climb in while one of them is watching and they pull you out.
+
+Three settings on `Assets/NeonCity/NeonCityConfig.asset` shape the chase:
+
+| Setting | Effect |
+| --- | --- |
+| Officer Speed | How fast an officer runs, as a multiple of your run speed. 1.1 by default. |
+| Trail Memory | Seconds the patrol can still follow your trail after losing sight of you. 8 by default. |
+| Dumpsters | Turn the hiding places off. |
 
 ## Tuning the look
 

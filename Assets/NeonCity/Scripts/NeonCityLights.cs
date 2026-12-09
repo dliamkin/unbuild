@@ -60,7 +60,7 @@ namespace NeonCity
         /// <summary>Matches NEON_MAX_LIGHTS in NeonCommon.hlsl.</summary>
         public const int MaxLights = 16;
 
-        private const int MaxDynamic = 6;
+        private const int MaxDynamic = 8;
 
         private static readonly int LightPositionsId = Shader.PropertyToID("_NeonLightPosRange");
         private static readonly int LightColorsId = Shader.PropertyToID("_NeonLightColor");

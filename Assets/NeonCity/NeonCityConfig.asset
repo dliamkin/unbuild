@@ -55,6 +55,9 @@ MonoBehaviour:
   LookSensitivity: 0.0023
   TakeReach: 5.5
   TakeCooldown: 0.22
+  OfficerSpeed: 1.1
+  TrailMemory: 8
+  Dumpsters: 1
   ShowTool: 1
   ShowHud: 1
   HudGlow: 1
