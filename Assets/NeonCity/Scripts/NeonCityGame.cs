@@ -5,16 +5,33 @@ using UnityEngine.Rendering;
 
 namespace NeonCity
 {
+    public enum NeonGameMode
+    {
+        Attract,
+        Play,
+        Busted
+    }
+
+    /// <summary>Everything the effects and the HUD need to know about one taken brick.</summary>
+    public struct NeonTakeEvent
+    {
+        public Vector3 Min;
+        public Vector3 Size;
+        public int ColorIndex;
+
+        /// <summary>Where the aim ray entered the brick.</summary>
+        public Vector3 HitPoint;
+
+        /// <summary>Outward normal of the face the ray entered through.</summary>
+        public Vector3 Normal;
+
+        public int Witnesses;
+        public float SuspicionDelta;
+    }
+
     [DisallowMultipleComponent]
     public sealed class NeonCityGame : MonoBehaviour
     {
-        private enum GameMode
-        {
-            Attract,
-            Play,
-            Busted
-        }
-
         private sealed class Citizen
         {
             public Transform Root;
@@ -26,6 +43,23 @@ namespace NeonCity
             public int Direction;
             public bool SeesPlayer;
             public float Alarm;
+
+            // Presentation only: none of this feeds back into detection.
+            public Transform Upper;
+            public Transform Neck;
+            public Transform LegLeft;
+            public Transform LegRight;
+            public Transform ArmLeft;
+            public Transform ArmRight;
+            public Renderer Visor;
+            public Renderer[] Mark;
+            public GameObject MarkRoot;
+            public Vector4 Coat;
+            public Vector4 Trousers;
+            public float HeadYaw;
+            public float Point;
+            public int Look = -1;
+            public bool Shown = true;
         }
 
         private sealed class PatrolCar
@@ -37,6 +71,11 @@ namespace NeonCity
             public Vector2 LastKnown;
             public bool SawPlayer;
             public bool Arrived;
+
+            // Presentation only.
+            public Renderer[] TailLights;
+            public bool Stopped;
+            public int TailLook = -1;
         }
 
         private const float CitizenLoopSide = 48f;
@@ -44,6 +83,8 @@ namespace NeonCity
 
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly int FillId = Shader.PropertyToID("_Fill");
+        private static readonly int TargetCenterId = Shader.PropertyToID("_NeonTargetCenter");
+        private static readonly int TargetHalfId = Shader.PropertyToID("_NeonTargetHalf");
 
         // Linear RGB, straight from the design handoff.
         private static readonly Color White = new Color(0.8f, 0.9f, 1f);
@@ -51,18 +92,13 @@ namespace NeonCity
         private static readonly Color Red = new Color(1f, 0.06f, 0.16f);
         private static readonly Color PoliceBlue = new Color(0.12f, 0.32f, 1f);
 
-        private static readonly Color HudInk = new Color(0.902f, 0.957f, 1f);
-        private static readonly Color HudMuted = new Color(0.663f, 0.769f, 0.839f);
-        private static readonly Color HudCyan = new Color(0.098f, 0.902f, 1f);
-        private static readonly Color HudPink = new Color(1f, 0.168f, 0.839f);
-        private static readonly Color HudYellow = new Color(1f, 0.914f, 0.232f);
-
         private NeonCityConfig config;
         private NeonCityWorld world;
         private NeonCityBootstrap bootstrap;
+        private NeonCityLights lights;
         private Camera cameraComponent;
 
-        private GameMode mode = GameMode.Attract;
+        private NeonGameMode mode = NeonGameMode.Attract;
         private float yaw;
         private float pitch;
         private Vector3 playerPosition = new Vector3(5f, 0f, 5f);
@@ -90,24 +126,62 @@ namespace NeonCity
         private MaterialPropertyBlock propBlock;
         private Transform toolRoot;
         private Renderer[] toolProngs;
-        private Font hudFont;
+
+        // ---- Read-only state for the HUD and effects ----------------------
+
+        public NeonGameMode Mode => mode;
+        public float Suspicion => suspicion;
+        public bool Hunted => hunted;
+        public bool Spotted => spotted;
+        public float LockMeter => lockMeter;
+        public float HuntExitTimer => huntExitTimer;
+        public int BricksTaken => bricksTaken;
+        public int ActiveWatcherCount => activeWatcherCount;
+        public bool InventoryOpen => inventoryOpen;
+        public BuildingPart TargetPart => targetPart;
+        public BuildingPart LastTakenPart => lastTakenPart;
+        public IReadOnlyList<int> BricksByColor => bricksByColor;
+
+        /// <summary>Time.time of the most recent take, or a large negative number.</summary>
+        public float LastTakeTime { get; private set; } = -1000f;
+
+        /// <summary>Raised after a brick has been removed from the world.</summary>
+        public event System.Action<NeonTakeEvent> BrickTaken;
 
         public void Initialize(NeonCityConfig cityConfig, NeonCityWorld cityWorld,
-                               NeonCityBootstrap cityBootstrap, Camera camera)
+                               NeonCityBootstrap cityBootstrap, NeonCityLights cityLights,
+                               Camera camera)
         {
             config = cityConfig;
             world = cityWorld;
             bootstrap = cityBootstrap;
+            lights = cityLights;
             cameraComponent = camera;
             propBlock = new MaterialPropertyBlock();
+            boxMesh = CreateBoxMesh();
             CreateCitizens();
             CreateTool();
+        }
+
+        private void OnDestroy()
+        {
+            Destroy(boxMesh);
         }
 
         private void Update()
         {
             if (world == null) return;
 
+            Simulate();
+
+            // Presentation only, so it keeps running while the game is paused or
+            // busted: lights that stopped being submitted would go out.
+            UpdatePatrolLights();
+            UpdateTool();
+        }
+
+        private void Simulate()
+        {
             Keyboard keyboard = Keyboard.current;
             Mouse mouse = Mouse.current;
             bool clicked = mouse != null && mouse.leftButton.wasPressedThisFrame;
@@ -115,7 +189,10 @@ namespace NeonCity
             coolDown = Mathf.Max(0f, coolDown - Time.deltaTime);
             recoil = Mathf.MoveTowards(recoil, 0f, Time.deltaTime * 4f);
 
-            if (mode == GameMode.Attract)
+            if (mode != NeonGameMode.Play || inventoryOpen)
+                PublishAimTarget(false);
+
+            if (mode == NeonGameMode.Attract)
             {
                 // The citizens keep walking behind the title screen.
                 Vector3 cameraPosition = cameraComponent.transform.position;
@@ -128,7 +205,7 @@ namespace NeonCity
                 return;
             }
 
-            if (mode == GameMode.Busted)
+            if (mode == NeonGameMode.Busted)
             {
                 bustedTimer -= Time.deltaTime;
                 if (bustedTimer <= 0f) ResetAfterBust();
@@ -159,7 +236,6 @@ namespace NeonCity
             UpdateRayTarget();
             if (clicked || (keyboard != null && keyboard.eKey.wasPressedThisFrame))
                 TakeBrick();
-            UpdateTool();
             UpdateCitizens();
             UpdatePatrols();
         }
@@ -172,7 +248,7 @@ namespace NeonCity
             pitch = Mathf.Clamp(Mathf.DeltaAngle(0f, euler.x), -MaxPitch, MaxPitch);
             cameraComponent.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
 
-            mode = GameMode.Play;
+            mode = NeonGameMode.Play;
             bootstrap.PlayerControlled = true;
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
@@ -226,15 +302,35 @@ namespace NeonCity
         {
             Ray ray = cameraComponent.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             world.TryGetTarget(ray, config.TakeReach, out targetPart, out targetIndex);
+            PublishAimTarget(targetPart != null);
+        }
+
+        /// <summary>Tells the brick shader which brick is under the crosshair.</summary>
+        private void PublishAimTarget(bool aiming)
+        {
+            if (!aiming || targetPart == null)
+            {
+                Shader.SetGlobalVector(TargetCenterId, Vector4.zero);
+                return;
+            }
+
+            Vector3 min = targetPart.Bricks[targetIndex].MinAndColor;
+            Vector3 half = (Vector3)targetPart.Bricks[targetIndex].SizeAndFx * 0.5f;
+            Vector3 center = min + half;
+            Shader.SetGlobalVector(TargetCenterId, new Vector4(center.x, center.y, center.z, 1f));
+            Shader.SetGlobalVector(TargetHalfId, half);
         }
 
         private void TakeBrick()
         {
             if (coolDown > 0f || targetPart == null) return;
 
-            // A removed brick keeps its colour index, but read it first anyway.
-            int colorIndex = (int)targetPart.Bricks[targetIndex].MinAndColor.w;
+            // Removing a brick zeroes its size, so read everything first.
+            BoxInstance brick = targetPart.Bricks[targetIndex];
+            int colorIndex = (int)brick.MinAndColor.w;
             bricksByColor[Mathf.Clamp(colorIndex, 0, bricksByColor.Length - 1)]++;
+            NeonTakeEvent take = DescribeTake(brick, colorIndex);
+            float suspicionBefore = suspicion;
 
             world.RemoveBrick(targetPart, targetIndex);
             lastTakenPart = targetPart;
@@ -243,6 +339,8 @@ namespace NeonCity
             bricksTaken++;
             coolDown = config.TakeCooldown;
             recoil = 1f;
+            LastTakeTime = Time.time;
+            NoteToolTake(colorIndex);
 
             int witnesses = CountWitnesses();
             suspicion = Mathf.Min(100f, suspicion + (witnesses > 0
@@ -251,39 +349,183 @@ namespace NeonCity
 
             if (suspicion >= 100f && !hunted)
                 BeginHunt();
+
+            take.Witnesses = witnesses;
+            take.SuspicionDelta = suspicion - suspicionBefore;
+            PublishAimTarget(false);
+            BrickTaken?.Invoke(take);
+        }
+
+        private NeonTakeEvent DescribeTake(BoxInstance brick, int colorIndex)
+        {
+            Vector3 min = brick.MinAndColor;
+            Vector3 size = brick.SizeAndFx;
+            Bounds bounds = new Bounds(min + size * 0.5f, size);
+            Ray ray = cameraComponent.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            Vector3 hit = bounds.IntersectRay(ray, out float distance)
+                ? ray.GetPoint(Mathf.Max(distance, 0f))
+                : bounds.center;
+
+            // The entry face is the one the hit point sits closest to.
+            Vector3 local = hit - bounds.center;
+            Vector3 depth = new Vector3(size.x * 0.5f - Mathf.Abs(local.x),
+                                        size.y * 0.5f - Mathf.Abs(local.y),
+                                        size.z * 0.5f - Mathf.Abs(local.z));
+            Vector3 normal;
+            if (depth.x <= depth.y && depth.x <= depth.z)
+                normal = new Vector3(Mathf.Sign(local.x), 0f, 0f);
+            else if (depth.y <= depth.z)
+                normal = new Vector3(0f, Mathf.Sign(local.y), 0f);
+            else
+                normal = new Vector3(0f, 0f, Mathf.Sign(local.z));
+
+            return new NeonTakeEvent
+            {
+                Min = min,
+                Size = size,
+                ColorIndex = colorIndex,
+                HitPoint = hit,
+                Normal = normal
+            };
         }
 
         // ---- Props -------------------------------------------------------
+        // Citizens, cars and the tool are built from boxes drawn with the prop
+        // shader. Every box has a body (a dark surface that takes the city's
+        // light) and neon: lines along its edges and an optional emissive fill.
 
-        private Renderer CreateBox(string boxName, Transform parent, Vector3 localPosition,
-                                   Vector3 localScale, Color color, float fill = 0f)
+        private static readonly int BodyId = Shader.PropertyToID("_Body");
+        private static readonly int FxId = Shader.PropertyToID("_Fx");
+
+        private static readonly Vector4 NoFx = Vector4.zero;
+
+        private Mesh boxMesh;
+
+        /// <summary>A cube from -0.5 to 0.5 with one flat normal per face.</summary>
+        internal static Mesh CreateBoxMesh()
         {
-            GameObject box = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            box.name = boxName;
-            Collider boxCollider = box.GetComponent<Collider>();
-            if (boxCollider != null) Destroy(boxCollider);
+            Vector3[] faceNormals =
+            {
+                Vector3.right, Vector3.left, Vector3.up,
+                Vector3.down, Vector3.forward, Vector3.back
+            };
+            // cross(u, v) equals the face normal, which gives Unity's clockwise front faces.
+            Vector3[] faceU =
+            {
+                Vector3.up, Vector3.forward, Vector3.forward,
+                Vector3.right, Vector3.right, Vector3.up
+            };
 
-            box.transform.SetParent(parent, false);
-            box.transform.localPosition = localPosition;
-            box.transform.localScale = localScale;
+            Vector3[] vertices = new Vector3[24];
+            Vector3[] normals = new Vector3[24];
+            int[] triangles = new int[36];
+            for (int face = 0; face < 6; face++)
+            {
+                Vector3 normal = faceNormals[face];
+                Vector3 u = faceU[face];
+                Vector3 v = Vector3.Cross(normal, u);
+                int first = face * 4;
+                vertices[first] = (normal - u - v) * 0.5f;
+                vertices[first + 1] = (normal + u - v) * 0.5f;
+                vertices[first + 2] = (normal + u + v) * 0.5f;
+                vertices[first + 3] = (normal - u + v) * 0.5f;
+                for (int k = 0; k < 4; k++) normals[first + k] = normal;
 
-            Renderer boxRenderer = box.GetComponent<Renderer>();
+                int t = face * 6;
+                triangles[t] = first;
+                triangles[t + 1] = first + 1;
+                triangles[t + 2] = first + 2;
+                triangles[t + 3] = first;
+                triangles[t + 4] = first + 2;
+                triangles[t + 5] = first + 3;
+            }
+
+            Mesh mesh = new Mesh
+            {
+                name = "Neon Prop Box",
+                hideFlags = HideFlags.HideAndDontSave,
+                vertices = vertices,
+                normals = normals,
+                triangles = triangles
+            };
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private Transform CreatePivot(string pivotName, Transform parent, Vector3 localPosition)
+        {
+            Transform pivot = new GameObject(pivotName).transform;
+            pivot.SetParent(parent, false);
+            pivot.localPosition = localPosition;
+            pivot.gameObject.layer = parent.gameObject.layer;
+            return pivot;
+        }
+
+        /// <param name="lines">Brightness of the edge lines, 1 for the full outline look.</param>
+        /// <param name="body">rgb albedo, w gloss.</param>
+        private Renderer CreateBox(string boxName, Transform parent, Vector3 localPosition,
+                                   Vector3 localScale, Color color, float lines, float fill,
+                                   Vector4 body)
+        {
+            Transform box = CreatePivot(boxName, parent, localPosition);
+            box.localScale = localScale;
+            box.gameObject.AddComponent<MeshFilter>().sharedMesh = boxMesh;
+
+            MeshRenderer boxRenderer = box.gameObject.AddComponent<MeshRenderer>();
             boxRenderer.sharedMaterial = world.PropMaterial;
             boxRenderer.shadowCastingMode = ShadowCastingMode.Off;
             boxRenderer.receiveShadows = false;
-            SetBoxColor(boxRenderer, color, fill);
+            boxRenderer.lightProbeUsage = LightProbeUsage.Off;
+            boxRenderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            Paint(boxRenderer, color, lines, fill, body, NoFx);
             return boxRenderer;
         }
 
-        private void SetBoxColor(Renderer boxRenderer, Color color, float fill = 0f)
+        private void Paint(Renderer boxRenderer, Color color, float lines, float fill,
+                           Vector4 body, Vector4 fx)
         {
             // SetVector, not SetColor: the palette is already linear.
-            propBlock.SetVector(ColorId, new Vector4(color.r, color.g, color.b, 1f));
+            propBlock.SetVector(ColorId, new Vector4(color.r, color.g, color.b, lines));
             propBlock.SetFloat(FillId, fill);
+            propBlock.SetVector(BodyId, body);
+            propBlock.SetVector(FxId, fx);
             boxRenderer.SetPropertyBlock(propBlock);
         }
 
         // ---- Citizens ----------------------------------------------------
+
+        private const int LookCalm = 0;
+        private const int LookWatching = 1;
+        private const int LookAlarm = 2;
+
+        // Metres walked per full stride cycle, as an angular rate.
+        private const float StridePhase = 2f * Mathf.PI / 1.5f;
+        private const float LegSwing = 14f;
+        private const float HipHeight = 0.85f;
+        private const float LegLength = 0.85f;
+        private const float ArmLength = 0.62f;
+        private const float ShoulderHeight = 0.62f;     // above the hip
+        private const float ShoulderOffset = 0.31f;
+        private const float HeadTurnTime = 0.06f;       // time constant; settles in about 0.2 s
+        private const float MaxHeadTurn = 75f;
+
+        // Beyond this a citizen is a pixel or two of fogged line; not worth
+        // six draw calls in each of the two views.
+        private const float CitizenDrawDistance = 240f;
+
+        // The alarm pulse and the patrol strobes share one clock, so they never beat.
+        private const float SharedPulseRate = 12f;      // rad/s, 1.9 Hz
+
+        // Four wet coats. rgb albedo, w gloss.
+        private static readonly Vector4[] CoatTints =
+        {
+            new Vector4(0.060f, 0.075f, 0.110f, 0.5f),
+            new Vector4(0.110f, 0.055f, 0.065f, 0.5f),
+            new Vector4(0.055f, 0.090f, 0.085f, 0.5f),
+            new Vector4(0.100f, 0.095f, 0.085f, 0.5f)
+        };
+        private static readonly Vector4 SkinBody = new Vector4(0.075f, 0.075f, 0.085f, 0.4f);
+        private static readonly Vector4 VisorBody = new Vector4(0.01f, 0.01f, 0.012f, 0.9f);
 
         private void CreateCitizens()
         {
@@ -296,19 +538,43 @@ namespace NeonCity
                 int blockI = random.Next(-3, 3);
                 int blockJ = random.Next(-3, 3);
 
+                Vector4 coat = CoatTints[i % CoatTints.Length];
+                Vector4 trousers = new Vector4(coat.x * 0.55f, coat.y * 0.55f, coat.z * 0.6f, 0.35f);
+
                 Transform root = new GameObject($"Citizen {i}").transform;
                 root.SetParent(group, false);
+                Transform upper = CreatePivot("Upper", root, new Vector3(0f, HipHeight, 0f));
+                Transform neck = CreatePivot("Neck", upper, new Vector3(0f, 0.65f, 0f));
+                Transform mark = CreatePivot("Alarm Mark", upper, new Vector3(0f, 1.04f, 0f));
+
+                Vector3 legSize = new Vector3(0.16f, LegLength, 0.16f);
+                Vector3 armSize = new Vector3(0.11f, ArmLength, 0.13f);
                 Renderer[] body =
                 {
-                    CreateBox("Torso", root, new Vector3(0f, 1.175f, 0f),
-                              new Vector3(0.5f, 0.65f, 0.26f), White),
-                    CreateBox("Leg L", root, new Vector3(-0.12f, 0.425f, 0f),
-                              new Vector3(0.16f, 0.85f, 0.16f), White),
-                    CreateBox("Leg R", root, new Vector3(0.12f, 0.425f, 0f),
-                              new Vector3(0.16f, 0.85f, 0.16f), White)
+                    CreateBox("Torso", upper, new Vector3(0f, 0.325f, 0f),
+                              new Vector3(0.5f, 0.65f, 0.26f), White, 1f, 0f, coat),
+                    CreateBox("Leg L", root, new Vector3(-0.12f, 0.425f, 0f), legSize,
+                              White, 1f, 0f, trousers),
+                    CreateBox("Leg R", root, new Vector3(0.12f, 0.425f, 0f), legSize,
+                              White, 1f, 0f, trousers),
+                    CreateBox("Arm L", upper, new Vector3(-ShoulderOffset, 0.31f, 0f), armSize,
+                              White, 1f, 0f, coat),
+                    CreateBox("Arm R", upper, new Vector3(ShoulderOffset, 0.31f, 0f), armSize,
+                              White, 1f, 0f, coat)
                 };
-                Renderer head = CreateBox("Head", root, new Vector3(0f, 1.63f, 0f),
-                                          new Vector3(0.26f, 0.26f, 0.26f), White);
+                Renderer head = CreateBox("Head", neck, new Vector3(0f, 0.13f, 0f),
+                                          new Vector3(0.26f, 0.26f, 0.26f), White, 1f, 0f, SkinBody);
+                // A strip across the face: it shows which way the head is turned.
+                Renderer visor = CreateBox("Visor", neck, new Vector3(0f, 0.15f, 0.125f),
+                                           new Vector3(0.2f, 0.055f, 0.03f), White, 0f, 0f, VisorBody);
+                Renderer[] markParts =
+                {
+                    CreateBox("Bar", mark, new Vector3(0f, 0.19f, 0f),
+                              new Vector3(0.07f, 0.2f, 0.07f), Red, 1f, 0f, VisorBody),
+                    CreateBox("Dot", mark, Vector3.zero,
+                              new Vector3(0.07f, 0.07f, 0.07f), Red, 1f, 0f, VisorBody)
+                };
+                mark.gameObject.SetActive(false);
 
                 citizens.Add(new Citizen
                 {
@@ -318,7 +584,18 @@ namespace NeonCity
                     BlockCorner = new Vector2(blockI * 60f + 6f, blockJ * 60f + 6f),
                     LoopProgress = (float)(random.NextDouble() * CitizenLoopSide * 4f),
                     Speed = 1.1f + (float)random.NextDouble() * 0.6f,
-                    Direction = random.NextDouble() < 0.5 ? 1 : -1
+                    Direction = random.NextDouble() < 0.5 ? 1 : -1,
+                    Upper = upper,
+                    Neck = neck,
+                    LegLeft = body[1].transform,
+                    LegRight = body[2].transform,
+                    ArmLeft = body[3].transform,
+                    ArmRight = body[4].transform,
+                    Visor = visor,
+                    Mark = markParts,
+                    MarkRoot = mark.gameObject,
+                    Coat = coat,
+                    Trousers = trousers
                 });
             }
         }
@@ -353,29 +630,128 @@ namespace NeonCity
                 Vector2 toPlayer = playerFlat - position;
                 float distance = toPlayer.magnitude;
                 citizen.SeesPlayer =
-                    mode == GameMode.Play &&
+                    mode == NeonGameMode.Play &&
                     distance < 30f &&
                     Vector2.Dot(facing, toPlayer) / (distance + 1e-6f) > 0.3f &&
                     !world.IsSegmentBlocked(position, playerFlat);
                 if (citizen.SeesPlayer) activeWatcherCount++;
 
-                Color color = White;
-                float headFill = 0f;
-                float bodyFill = 0f;
-                if (citizen.Alarm > 0f)
+                bool shown = distance < CitizenDrawDistance;
+                if (shown != citizen.Shown)
                 {
-                    color = Red;
-                    bodyFill = headFill = 0.35f + 0.25f * Mathf.Sin(Time.time * 14f);
+                    citizen.Shown = shown;
+                    citizen.Root.gameObject.SetActive(shown);
                 }
-                else if (citizen.SeesPlayer)
-                {
-                    color = Amber;
-                    headFill = 0.6f;
-                }
+                if (!shown) continue;
 
-                foreach (Renderer part in citizen.Body)
-                    SetBoxColor(part, color, bodyFill);
-                SetBoxColor(citizen.Head, color, headFill);
+                AnimateCitizen(citizen, facing, toPlayer);
+
+                // The alarm pulses, so it is repainted every frame; the other
+                // looks only when they change.
+                int look = citizen.Alarm > 0f ? LookAlarm
+                    : citizen.SeesPlayer ? LookWatching
+                    : LookCalm;
+                if (look != citizen.Look || look == LookAlarm)
+                    PaintCitizen(citizen, look);
+            }
+        }
+
+        /// <summary>
+        /// Walk cycle, posture and where the head points. Driven by the distance
+        /// walked, so a witness who freezes also freezes mid-stride.
+        /// </summary>
+        private void AnimateCitizen(Citizen citizen, Vector2 facing, Vector2 toPlayer)
+        {
+            bool alarmed = citizen.Alarm > 0f;
+            float phase = citizen.LoopProgress * StridePhase;
+            float swing = Mathf.Sin(phase) * LegSwing;
+            float blend = 1f - Mathf.Exp(-Time.deltaTime / HeadTurnTime);
+
+            PoseLimb(citizen.LegLeft, new Vector3(-0.12f, HipHeight, 0f), swing, 0f, LegLength);
+            PoseLimb(citizen.LegRight, new Vector3(0.12f, HipHeight, 0f), -swing, 0f, LegLength);
+
+            // Walking leans into the stride; a witness rocks back on their heels.
+            float lean = Mathf.Lerp(3f, -5f, citizen.Point);
+            citizen.Upper.SetLocalPositionAndRotation(
+                new Vector3(0f, HipHeight + 0.015f * Mathf.Cos(2f * phase), 0f),
+                Quaternion.Euler(lean, 0f, 0f));
+
+            // Watchers turn their head to the player. A witness keeps staring
+            // at where the player was last seen.
+            float bearing = Mathf.DeltaAngle(
+                Mathf.Atan2(facing.x, facing.y) * Mathf.Rad2Deg,
+                Mathf.Atan2(toPlayer.x, toPlayer.y) * Mathf.Rad2Deg);
+            float headTarget = citizen.SeesPlayer
+                ? Mathf.Clamp(bearing, -MaxHeadTurn, MaxHeadTurn)
+                : alarmed ? citizen.HeadYaw : 0f;
+            citizen.HeadYaw = Mathf.Lerp(citizen.HeadYaw, headTarget, blend);
+            citizen.Neck.localRotation = Quaternion.Euler(0f, citizen.HeadYaw, 0f);
+
+            // The arm on the player's side comes up and points while alarmed.
+            citizen.Point = Mathf.Lerp(citizen.Point, alarmed ? 1f : 0f, blend);
+            bool pointLeft = citizen.HeadYaw < 0f;
+            float raise = -78f * citizen.Point;
+            float aim = Mathf.Clamp(citizen.HeadYaw, -60f, 60f) * citizen.Point;
+            float leftSwing = Mathf.Lerp(-swing * 0.9f, pointLeft ? raise : 6f, citizen.Point);
+            float rightSwing = Mathf.Lerp(swing * 0.9f, pointLeft ? 6f : raise, citizen.Point);
+            PoseLimb(citizen.ArmLeft, new Vector3(-ShoulderOffset, ShoulderHeight, 0f),
+                     leftSwing, pointLeft ? aim : 0f, ArmLength);
+            PoseLimb(citizen.ArmRight, new Vector3(ShoulderOffset, ShoulderHeight, 0f),
+                     rightSwing, pointLeft ? 0f : aim, ArmLength);
+        }
+
+        /// <summary>Swings a limb box about a pivot at its top end. Angles in degrees.</summary>
+        private static void PoseLimb(Transform limb, Vector3 pivot, float pitch, float yaw,
+                                     float length)
+        {
+            Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
+            limb.SetLocalPositionAndRotation(
+                pivot + rotation * new Vector3(0f, -length * 0.5f, 0f), rotation);
+        }
+
+        /// <summary>
+        /// State is never colour alone: a watcher has a lit, turned head; a
+        /// witness pulses, points and carries a mark above the head.
+        /// </summary>
+        private void PaintCitizen(Citizen citizen, int look)
+        {
+            Color color = White;
+            float lines = 0.8f;
+            float headFill = 0f;
+            float bodyFill = 0f;
+            float visorFill = 0.7f;
+            if (look == LookAlarm)
+            {
+                color = Red;
+                lines = 1f;
+                bodyFill = headFill = 0.35f + 0.25f * Mathf.Sin(Time.time * SharedPulseRate);
+                visorFill = 3f;
+            }
+            else if (look == LookWatching)
+            {
+                color = Amber;
+                lines = 1f;
+                headFill = 0.6f;
+                visorFill = 3f;
+            }
+
+            Paint(citizen.Body[0], color, lines, bodyFill, citizen.Coat, NoFx);
+            Paint(citizen.Body[1], color, lines, bodyFill, citizen.Trousers, NoFx);
+            Paint(citizen.Body[2], color, lines, bodyFill, citizen.Trousers, NoFx);
+            Paint(citizen.Body[3], color, lines, bodyFill, citizen.Coat, NoFx);
+            Paint(citizen.Body[4], color, lines, bodyFill, citizen.Coat, NoFx);
+            Paint(citizen.Head, color, lines, headFill, SkinBody, NoFx);
+            Paint(citizen.Visor, color, 0f, visorFill, VisorBody, NoFx);
+
+            if (look == LookAlarm)
+            {
+                foreach (Renderer part in citizen.Mark)
+                    Paint(part, Red, 1f, 2f + 4f * bodyFill, VisorBody, NoFx);
+            }
+            if (look != citizen.Look)
+            {
+                citizen.Look = look;
+                citizen.MarkRoot.SetActive(look == LookAlarm);
             }
         }
 
@@ -421,6 +797,30 @@ namespace NeonCity
 
         // ---- Patrols -----------------------------------------------------
 
+        // Width of the red / blue cross-fade as a fraction of the pulse: 40 ms.
+        private const float StrobeFade = 0.24f;
+        private const float StrobeIntensity = 20f;
+        private const float StrobeRange = 22f;
+        private const float HeadlightIntensity = 5f;
+        private const float HeadlightRange = 12f;
+
+        // Brightness of a roof lamp's lens, off and lit. Kept low enough that
+        // the lit lamp stays its own colour instead of bleaching to white.
+        private const float LensOff = 0.1f;
+        private const float LensLit = 1.1f;
+
+        // Purer than the red and blue of the rest of the game, for the same reason.
+        private static readonly Color StrobeRed = new Color(1f, 0.03f, 0.05f);
+        private static readonly Color StrobeBlue = new Color(0.03f, 0.12f, 1f);
+        private static readonly Color HeadlightWhite = new Color(1f, 0.92f, 0.78f);
+        private static readonly Vector3 StrobeMount = new Vector3(0f, 2f, -0.2f);
+        private static readonly Vector3 HeadlightPool = new Vector3(0f, 0.8f, 6f);
+
+        private static readonly Vector4 CarPaint = new Vector4(0.030f, 0.033f, 0.040f, 0.85f);
+        private static readonly Vector4 CarGlass = new Vector4(0.010f, 0.012f, 0.016f, 0.95f);
+        private static readonly Vector4 CarRubber = new Vector4(0.014f, 0.014f, 0.015f, 0.25f);
+        private static readonly Vector4 CarLens = new Vector4(0.02f, 0.02f, 0.02f, 0.9f);
+
         private void BeginHunt()
         {
             hunted = true;
@@ -447,14 +847,62 @@ namespace NeonCity
             root.SetParent(transform, false);
             root.position = new Vector3(position.x, 0f, position.y);
 
-            CreateBox("Body", root, new Vector3(0f, 0.6f, 0f),
-                      new Vector3(2f, 0.9f, 4.6f), White);
+            // Shell: sills, shoulder line and cabin.
+            CreateBox("Body", root, new Vector3(0f, 0.53f, 0f),
+                      new Vector3(2f, 0.62f, 4.6f), White, 1f, 0f, CarPaint);
+            CreateBox("Shoulder", root, new Vector3(0f, 0.95f, -0.05f),
+                      new Vector3(1.92f, 0.22f, 4.36f), White, 0.5f, 0f, CarPaint);
             CreateBox("Cabin", root, new Vector3(0f, 1.4f, -0.2f),
-                      new Vector3(1.8f, 0.7f, 2.4f), White);
-            Renderer red = CreateBox("Red Light", root, new Vector3(-0.45f, 1.85f, -0.2f),
-                                     new Vector3(0.5f, 0.2f, 0.4f), Red);
-            Renderer blue = CreateBox("Blue Light", root, new Vector3(0.45f, 1.85f, -0.2f),
-                                      new Vector3(0.5f, 0.2f, 0.4f), PoliceBlue);
+                      new Vector3(1.8f, 0.7f, 2.4f), White, 1f, 0f, CarPaint);
+
+            // Glass stands a little proud of the cabin so it does not fight it for depth.
+            Color glassTint = PoliceBlue * 0.6f;
+            CreateBox("Windscreen", root, new Vector3(0f, 1.42f, 1f),
+                      new Vector3(1.62f, 0.5f, 0.05f), glassTint, 0.5f, 0.02f, CarGlass);
+            CreateBox("Rear Window", root, new Vector3(0f, 1.42f, -1.4f),
+                      new Vector3(1.62f, 0.5f, 0.05f), glassTint, 0.5f, 0.02f, CarGlass);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                CreateBox("Side Window", root, new Vector3(0.9f * side, 1.44f, -0.2f),
+                          new Vector3(0.05f, 0.46f, 2f), glassTint, 0.5f, 0.02f, CarGlass);
+                CreateBox("Stripe", root, new Vector3(1.005f * side, 0.72f, 0f),
+                          new Vector3(0.02f, 0.1f, 3.3f), PoliceBlue, 0f, 1.6f, CarLens);
+                CreateBox("Headlight", root, new Vector3(0.65f * side, 0.62f, 2.31f),
+                          new Vector3(0.4f, 0.14f, 0.04f), HeadlightWhite, 0f, 6f, CarLens);
+                CreateBox("Push Bar", root, new Vector3(0.38f * side, 0.6f, 2.4f),
+                          new Vector3(0.07f, 0.5f, 0.06f), White, 0.3f, 0f, CarRubber);
+                for (int end = -1; end <= 1; end += 2)
+                {
+                    CreateBox("Wheel", root, new Vector3(0.95f * side, 0.32f, 1.45f * end),
+                              new Vector3(0.22f, 0.64f, 0.64f), White, 0f, 0f, CarRubber);
+                }
+            }
+            CreateBox("Front Bumper", root, new Vector3(0f, 0.36f, 2.34f),
+                      new Vector3(1.84f, 0.26f, 0.12f), White, 0.3f, 0f, CarRubber);
+            CreateBox("Rear Bumper", root, new Vector3(0f, 0.36f, -2.34f),
+                      new Vector3(1.9f, 0.22f, 0.1f), White, 0.3f, 0f, CarRubber);
+            CreateBox("Grille", root, new Vector3(0f, 0.62f, 2.305f),
+                      new Vector3(0.74f, 0.14f, 0.03f), White, 0.3f, 0f, CarRubber);
+            CreateBox("Antenna", root, new Vector3(-0.62f, 2.05f, -1.15f),
+                      new Vector3(0.025f, 0.6f, 0.025f), White, 0.4f, 0f, CarRubber);
+
+            Renderer[] tailLights =
+            {
+                CreateBox("Tail Light L", root, new Vector3(-0.7f, 0.7f, -2.31f),
+                          new Vector3(0.35f, 0.1f, 0.04f), Red, 0f, 2.5f, CarLens),
+                CreateBox("Tail Light R", root, new Vector3(0.7f, 0.7f, -2.31f),
+                          new Vector3(0.35f, 0.1f, 0.04f), Red, 0f, 2.5f, CarLens)
+            };
+
+            // Roof bar: red on the driver's side, blue on the other.
+            CreateBox("Light Bar", root, new Vector3(0f, 1.79f, -0.2f),
+                      new Vector3(1.5f, 0.08f, 0.46f), White, 0.3f, 0f, CarRubber);
+            CreateBox("Bar Centre", root, new Vector3(0f, 1.9f, -0.2f),
+                      new Vector3(0.26f, 0.13f, 0.3f), White, 0.4f, 0.3f, CarLens);
+            Renderer red = CreateBox("Red Light", root, new Vector3(-0.46f, 1.91f, -0.2f),
+                                     new Vector3(0.56f, 0.16f, 0.38f), StrobeRed, 1f, LensOff, CarLens);
+            Renderer blue = CreateBox("Blue Light", root, new Vector3(0.46f, 1.91f, -0.2f),
+                                      new Vector3(0.56f, 0.16f, 0.38f), StrobeBlue, 1f, LensOff, CarLens);
 
             return new PatrolCar
             {
@@ -462,7 +910,8 @@ namespace NeonCity
                 RedLight = red,
                 BlueLight = blue,
                 Position = position,
-                LastKnown = position
+                LastKnown = position,
+                TailLights = tailLights
             };
         }
 
@@ -497,7 +946,8 @@ namespace NeonCity
                 Vector2 target = car.SawPlayer ? car.LastKnown : lastKnownPosition;
                 Vector2 direction = target - car.Position;
                 // Pull up a few metres short of the target instead of parking on it.
-                if (direction.sqrMagnitude > 7f * 7f)
+                car.Stopped = direction.sqrMagnitude <= 7f * 7f;
+                if (!car.Stopped)
                 {
                     direction.Normalize();
                     car.Position += direction * (speed * Time.deltaTime);
@@ -506,10 +956,6 @@ namespace NeonCity
                         Quaternion.LookRotation(new Vector3(direction.x, 0f, direction.y),
                                                 Vector3.up));
                 }
-
-                bool redOn = Mathf.Sin(Time.time * 12f) > 0f;
-                SetBoxColor(car.RedLight, Red, redOn ? 5f : 0f);
-                SetBoxColor(car.BlueLight, PoliceBlue, redOn ? 0f : 5f);
             }
 
             if (spotted)
@@ -519,7 +965,7 @@ namespace NeonCity
                              Time.deltaTime;
                 if (lockMeter >= 1f)
                 {
-                    mode = GameMode.Busted;
+                    mode = NeonGameMode.Busted;
                     bustedTimer = 2.6f;
                 }
                 return;
@@ -535,6 +981,52 @@ namespace NeonCity
 
             huntExitTimer -= Time.deltaTime;
             if (huntExitTimer <= 0f) EndHunt();
+        }
+
+        /// <summary>
+        /// Roof strobes, brake lights and the light the cars throw on the city.
+        /// Every car flashes on the same clock: red and blue alternate at
+        /// 1.9 Hz with a short cross-fade, never faster.
+        /// </summary>
+        private void UpdatePatrolLights()
+        {
+            if (patrolCars.Count == 0) return;
+
+            float clock = Mathf.Sin(Time.time * SharedPulseRate);
+            float red = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-StrobeFade, StrobeFade, clock));
+            float blue = 1f - red;
+            Vector3 strobe = new Vector3(
+                StrobeRed.r * red + StrobeBlue.r * blue,
+                StrobeRed.g * red + StrobeBlue.g * blue,
+                StrobeRed.b * red + StrobeBlue.b * blue) * StrobeIntensity;
+            Vector3 headlight = new Vector3(HeadlightWhite.r, HeadlightWhite.g, HeadlightWhite.b) *
+                                HeadlightIntensity;
+
+            foreach (PatrolCar car in patrolCars)
+            {
+                // A lens that is off keeps a little of its colour, so the bar
+                // always reads as one red and one blue lamp.
+                Paint(car.RedLight, StrobeRed, 1f, Mathf.Lerp(LensOff, LensLit, red), CarLens, NoFx);
+                Paint(car.BlueLight, StrobeBlue, 1f, Mathf.Lerp(LensOff, LensLit, blue), CarLens, NoFx);
+
+                int tailLook = car.Stopped ? 1 : 0;
+                if (tailLook != car.TailLook)
+                {
+                    car.TailLook = tailLook;
+                    foreach (Renderer tailLight in car.TailLights)
+                        Paint(tailLight, Red, 0f, car.Stopped ? 5f : 2.5f, CarLens, NoFx);
+                }
+
+                lights.Submit(car.Root.TransformPoint(StrobeMount), strobe, StrobeRange, 0.5f);
+            }
+
+            // Dynamic lights are few. The strobes of every car go in before any
+            // headlight, so a headlight is what is dropped when they run out.
+            foreach (PatrolCar car in patrolCars)
+            {
+                lights.Submit(car.Root.TransformPoint(HeadlightPool), headlight,
+                              HeadlightRange, 1f);
+            }
         }
 
         private void ClearPatrols()
@@ -567,319 +1059,308 @@ namespace NeonCity
             cameraComponent.transform.SetPositionAndRotation(
                 new Vector3(playerPosition.x, config.EyeHeight, playerPosition.z),
                 Quaternion.Euler(pitch, yaw, 0f));
-            mode = GameMode.Play;
+            mode = NeonGameMode.Play;
         }
 
         // ---- First-person tool -------------------------------------------
+        // A scanner-gun: a receiver carrying four energy cells, a shrouded
+        // barrel with a conduit along its top, and two prongs around a spinning
+        // emitter core, which is where taken bricks arrive.
+
+        private const int ToolCellCount = 4;
+        private const int ToolLightCount = 3;       // TOOL_LIGHTS in NeonProp.shader
+        private const float ToolYaw = -4f;
+        private const float ToolLineGain = 0.32f;
+        // The tool sits right under the eye, so its lamps run well below the
+        // brightness of the same hue out in the street.
+        private const float ToolFillGain = 0.42f;
+        private const float ToolAimBlend = 0.08f;
+        private const float ToolMaxLag = 1.2f;      // degrees the tool trails a turn by
+
+        private static readonly int ToolLightPosId = Shader.PropertyToID("_NeonToolLightPos");
+        private static readonly int ToolLightColorId = Shader.PropertyToID("_NeonToolLightColor");
+
+        private static readonly Vector3 ToolEmitter = new Vector3(0.27f, -0.215f, 1.1f);
+        private static readonly Vector3 ToolCellBank = new Vector3(0.27f, -0.17f, 0.58f);
+        // A soft key light over the player's left shoulder, in camera space. It
+        // stands in for the sky so the tool keeps its shape in a dark street.
+        private static readonly Vector3 ToolKeyLight = new Vector3(-0.45f, 0.5f, 0.35f);
+        private static readonly Vector4 ToolKeyColor = new Vector4(0.10f, 0.12f, 0.19f, 0.04f);
+        private static readonly Vector4 ToolBody = new Vector4(0.050f, 0.055f, 0.065f, 0.6f);
+        private static readonly Vector4 ToolGlass = new Vector4(0.015f, 0.018f, 0.022f, 0.9f);
+        private static readonly Vector4 ToolFx = new Vector4(1f, 0f, 0f, 1f);
+        private static readonly Color FinHot = new Color(1f, 0.35f, 0.05f);
+
+        private Renderer[] toolCells;
+        private Renderer[] toolFins;
+        private Renderer[] toolPads;
+        private Renderer toolCore;
+        private Renderer toolConduit;
+        private float toolAim;
+        private Color toolAimHue = White;
+        private float toolHeat;
+        private float toolSpin;
+        private Vector2 toolLag;
+        private Vector2 toolLagVelocity;
+        private float toolSeenYaw;
+        private float toolSeenPitch;
+
+        // The last few takes, for the cells that light up as each brick arrives.
+        private readonly float[] recentTakeTimes = { -1000f, -1000f, -1000f, -1000f };
+        private readonly int[] recentTakeHues = new int[4];
+        private int recentTakeCursor;
+        private readonly float[] cellFlash = new float[ToolCellCount];
+        private readonly int[] cellFlashHue = new int[ToolCellCount];
+        private readonly Vector4[] toolLightPositions = new Vector4[ToolLightCount];
+        private readonly Vector4[] toolLightColors = new Vector4[ToolLightCount];
+
+        /// <summary>World position of the tool's emitter, where taken bricks arrive.</summary>
+        public Vector3 MuzzlePosition => toolRoot.TransformPoint(ToolEmitter);
+
+        private Renderer CreateToolBox(string boxName, Vector3 localPosition, Vector3 localScale,
+                                       Color color, float lines, float fill, Vector4 body)
+        {
+            Renderer box = CreateBox(boxName, toolRoot, localPosition, localScale,
+                                     color, lines, fill, body);
+            Paint(box, color, lines, fill, body, ToolFx);
+            return box;
+        }
 
         private void CreateTool()
         {
             toolRoot = new GameObject("First Person Tool").transform;
             toolRoot.SetParent(cameraComponent.transform, false);
-            toolRoot.localRotation = Quaternion.Euler(0f, -4f, 0f);
+            toolRoot.localRotation = Quaternion.Euler(0f, ToolYaw, 0f);
+            // Not mirrored in the street, and drawn in its own slice of depth.
+            toolRoot.gameObject.layer = NeonLayers.PlayerViewOnly;
 
-            // Box centres in camera space. The handoff lists them as min + size
-            // with -Z forward, so Z is flipped here.
-            Color dim = White * 0.42f;
+            // Box centres in the tool's space: +X right, +Z away from the player.
             Vector4[] palette = world.Palette;
-            Color cell = (Color)palette[0] * 0.42f;
-            Color prong = (Color)palette[3] * 0.42f;
+            Color cell = palette[0];
+            Color emitter = palette[3];
+            float lines = ToolLineGain;
 
-            CreateBox("Barrel", toolRoot, new Vector3(0.27f, -0.30f, 0.675f),
-                      new Vector3(0.14f, 0.12f, 0.75f), dim);
-            CreateBox("Cell", toolRoot, new Vector3(0.27f, -0.2125f, 0.58f),
-                      new Vector3(0.09f, 0.045f, 0.32f), cell, 0.5f);
+            CreateToolBox("Receiver", new Vector3(0.27f, -0.30f, 0.50f),
+                          new Vector3(0.15f, 0.13f, 0.40f), White, lines, 0f, ToolBody);
+            CreateToolBox("Shroud", new Vector3(0.27f, -0.305f, 0.86f),
+                          new Vector3(0.11f, 0.10f, 0.34f), White, lines * 0.6f, 0f, ToolBody);
+            CreateToolBox("Collar", new Vector3(0.27f, -0.30f, 1.02f),
+                          new Vector3(0.135f, 0.125f, 0.03f), White, lines, 0f, ToolBody);
+            CreateToolBox("Grip", new Vector3(0.27f, -0.46f, 0.46f),
+                          new Vector3(0.11f, 0.2f, 0.12f), White, lines, 0f, ToolBody);
+            CreateToolBox("Rail", new Vector3(0.192f, -0.30f, 0.52f),
+                          new Vector3(0.008f, 0.03f, 0.30f), emitter, lines, 0.15f, ToolGlass);
+
+            toolCells = new Renderer[ToolCellCount];
+            for (int i = 0; i < ToolCellCount; i++)
+            {
+                toolCells[i] = CreateToolBox("Cell", new Vector3(0.27f, -0.218f, 0.4525f + 0.085f * i),
+                                             new Vector3(0.08f, 0.034f, 0.065f),
+                                             cell, lines, 0.2f, ToolGlass);
+            }
+
+            toolConduit = CreateToolBox("Conduit", new Vector3(0.27f, -0.248f, 0.87f),
+                                        new Vector3(0.03f, 0.014f, 0.30f),
+                                        emitter, lines, 0.25f, ToolGlass);
             toolProngs = new[]
             {
-                CreateBox("Prong L", toolRoot, new Vector3(0.205f, -0.30f, 1.115f),
-                          new Vector3(0.04f, 0.14f, 0.17f), prong),
-                CreateBox("Prong R", toolRoot, new Vector3(0.335f, -0.30f, 1.115f),
-                          new Vector3(0.04f, 0.14f, 0.17f), prong)
+                CreateToolBox("Prong L", new Vector3(0.205f, -0.27f, 1.115f),
+                              new Vector3(0.035f, 0.16f, 0.17f), emitter, lines, 0f, ToolBody),
+                CreateToolBox("Prong R", new Vector3(0.335f, -0.27f, 1.115f),
+                              new Vector3(0.035f, 0.16f, 0.17f), emitter, lines, 0f, ToolBody)
             };
-            CreateBox("Grip", toolRoot, new Vector3(0.27f, -0.46f, 0.46f),
-                      new Vector3(0.11f, 0.2f, 0.12f), dim);
+            // Emitter pads on the inner faces of the prongs. Children of the
+            // prongs, so position and size are in fractions of a prong.
+            toolPads = new Renderer[2];
+            for (int i = 0; i < toolPads.Length; i++)
+            {
+                float inward = i == 0 ? 1f : -1f;
+                toolPads[i] = CreateBox("Pad", toolProngs[i].transform,
+                                        new Vector3(0.5f * inward, 0.12f, 0.08f),
+                                        new Vector3(0.16f, 0.5f, 0.66f),
+                                        emitter, lines, 0f, ToolGlass);
+            }
+            toolCore = CreateToolBox("Core", new Vector3(0.27f, -0.215f, 1.09f),
+                                     Vector3.one * 0.045f, emitter, 1f, 0.4f, ToolGlass);
+
+            toolFins = new Renderer[3];
+            for (int i = 0; i < toolFins.Length; i++)
+            {
+                toolFins[i] = CreateToolBox("Fin", new Vector3(0.209f, -0.305f, 0.78f + 0.06f * i),
+                                            new Vector3(0.012f, 0.07f, 0.03f),
+                                            White, lines, 0f, ToolBody);
+            }
 
             // Hidden behind the title screen until the player takes control.
             toolRoot.gameObject.SetActive(false);
         }
 
+        /// <summary>Remembers a take so the tool can react when the brick arrives.</summary>
+        private void NoteToolTake(int colorIndex)
+        {
+            recentTakeCursor = (recentTakeCursor + 1) % recentTakeTimes.Length;
+            recentTakeTimes[recentTakeCursor] = Time.time;
+            recentTakeHues[recentTakeCursor] = Mathf.Clamp(colorIndex, 0, 5);
+            toolHeat = Mathf.Min(1f, toolHeat + 0.2f);
+        }
+
         private void UpdateTool()
         {
-            if (!toolRoot.gameObject.activeSelf) return;
+            bool show = config.ShowTool && mode != NeonGameMode.Attract;
+            if (toolRoot.gameObject.activeSelf != show)
+                toolRoot.gameObject.SetActive(show);
+            if (!show) return;
 
+            float deltaTime = Time.deltaTime;
+            float now = Time.time;
+            Vector4[] palette = world.Palette;
+            Color cellHue = palette[0];
+            Color emitter = palette[3];
+
+            // A brick under the crosshair opens the prongs a little and tints
+            // the emitter with the brick's own hue: the scanner has read it.
+            bool aiming = mode == NeonGameMode.Play && !inventoryOpen && targetPart != null;
+            toolAim = Mathf.MoveTowards(toolAim, aiming ? 1f : 0f, deltaTime / ToolAimBlend);
+            if (aiming)
+            {
+                int hue = (int)targetPart.Bricks[targetIndex].MinAndColor.w;
+                toolAimHue = palette[Mathf.Clamp(hue, 0, palette.Length - 1)];
+            }
+
+            float sinceTake = now - LastTakeTime;
+            float snap = Mathf.Exp(-sinceTake / 0.10f);
+            float flare = Mathf.Exp(-sinceTake / 0.04f);
+            float spinUp = Mathf.Clamp01(1f - sinceTake / 0.6f);
+
+            // Ready: the cells drain on a take and refill, back to front, over
+            // the cooldown. A short swell marks the moment the tool can fire.
+            float ready = 1f - Mathf.Clamp01(coolDown / Mathf.Max(config.TakeCooldown, 0.01f));
+            float sinceReady = sinceTake - config.TakeCooldown;
+            float readySwell = sinceReady > 0f ? Mathf.Exp(-sinceReady / 0.12f) : 0f;
+
+            // Arrival: as each brick pours in, a band runs down the conduit and
+            // the cells flash in the brick's hue, front cell first.
+            float intake = 0f;
+            float bandAt = 0f;
+            float bandStrength = 0f;
+            for (int c = 0; c < ToolCellCount; c++)
+                cellFlash[c] = 0f;
+            if (config.TakeEffect)
+            {
+                float timeScale = NeonCityDematerializer.NominalDuration /
+                                  Mathf.Max(config.TakeEffectDuration, 0.05f);
+                for (int i = 0; i < recentTakeTimes.Length; i++)
+                {
+                    float age = (now - recentTakeTimes[i]) * timeScale;
+                    if (age > 1.5f) continue;
+
+                    intake += NeonCityDematerializer.Arrival(age);
+                    for (int c = 0; c < ToolCellCount; c++)
+                    {
+                        float since = age - (0.333f + 0.05f * (ToolCellCount - 1 - c));
+                        if (since <= 0f) continue;
+                        float level = Mathf.Exp(-since / 0.18f);
+                        if (level <= cellFlash[c]) continue;
+                        cellFlash[c] = level;
+                        cellFlashHue[c] = recentTakeHues[i];
+                    }
+
+                    float run = (age - 0.25f) / 0.10f;
+                    if (run > 0f && run < 1f)
+                    {
+                        bandAt = 1f - run;
+                        bandStrength = 4f * Mathf.Sin(run * Mathf.PI);
+                    }
+                }
+                intake = Mathf.Clamp01(intake);
+            }
+
+            // Cells.
+            Vector3 cellLight = Vector3.zero;
+            for (int c = 0; c < ToolCellCount; c++)
+            {
+                float charged = Mathf.Clamp01(ready * ToolCellCount - c);
+                float idle = 0.2f + 0.04f * Mathf.Sin(now * Mathf.PI + c * 1.3f);
+                float flash = cellFlash[c];
+                Color hue = Color.Lerp(cellHue, palette[cellFlashHue[c]], Mathf.Clamp01(flash * 2f));
+                float fill = (Mathf.Lerp(0.03f, idle, charged) + 0.25f * readySwell + 1.1f * flash) *
+                             ToolFillGain;
+                Paint(toolCells[c], hue, ToolLineGain, fill, ToolGlass, ToolFx);
+                cellLight += new Vector3(hue.r, hue.g, hue.b) * (fill / ToolCellCount);
+            }
+
+            Paint(toolConduit, emitter, ToolLineGain, (0.25f + 0.5f * intake) * ToolFillGain,
+                  ToolGlass, new Vector4(1f, bandAt, bandStrength * ToolFillGain, 1f));
+
+            // Prongs: snap open on a take, clamp down as the matter arrives.
+            Color prongHue = Color.Lerp(emitter, toolAimHue, 0.75f * toolAim);
+            float gap = 0.065f + 0.013f * toolAim + 0.027f * snap - 0.020f * intake;
+            float padFill = (0.12f + Mathf.Max(0.6f * toolAim, 2f * snap) + 1.2f * intake) *
+                            ToolFillGain;
+            for (int i = 0; i < toolProngs.Length; i++)
+            {
+                float side = i == 0 ? -1f : 1f;
+                toolProngs[i].transform.localPosition =
+                    new Vector3(0.27f + side * gap, -0.27f, 1.115f);
+                Paint(toolProngs[i], prongHue, ToolLineGain * (1f + toolAim), 0f, ToolBody, ToolFx);
+                Paint(toolPads[i], prongHue, ToolLineGain, padFill, ToolGlass, ToolFx);
+            }
+
+            // Emitter core: idles, flares on the take frame, burns while it swallows.
+            float coreFill = (Mathf.Lerp(0.4f, 1.2f, toolAim) + 8f * flare + 3f * intake +
+                              0.5f * readySwell) * ToolFillGain;
+            Color coreHue = Color.Lerp(prongHue, White, 0.5f * Mathf.Max(intake, flare));
+            float revolutions = Mathf.Lerp(0.4f, 1.5f, toolAim) + 5f * spinUp;
+            toolSpin = Mathf.Repeat(toolSpin + revolutions * 360f * deltaTime, 360f);
+            Transform core = toolCore.transform;
+            core.localRotation = Quaternion.Euler(0f, 0f, 45f + toolSpin);
+            core.localScale = Vector3.one * (0.045f * (1f + 0.35f * intake + 0.25f * flare));
+            Paint(toolCore, coreHue, 0.6f, coreFill, ToolGlass, ToolFx);
+
+            // Cooling fins glow with use.
+            toolHeat = Mathf.Max(0f, toolHeat - 0.35f * deltaTime);
+            Color finHue = Color.Lerp(White, FinHot, Mathf.Clamp01(toolHeat * 2f));
+            foreach (Renderer fin in toolFins)
+                Paint(fin, finHue, ToolLineGain, 1.5f * toolHeat * ToolFillGain, ToolBody, ToolFx);
+
+            // Pose: walk bob, a slight trail behind fast turns, a tug toward the
+            // brick on a take and a small push back as its mass arrives. The
+            // camera itself never moves, so the aim is unaffected.
+            Vector2 turn = new Vector2(Mathf.DeltaAngle(toolSeenPitch, pitch),
+                                       Mathf.DeltaAngle(toolSeenYaw, yaw));
+            toolSeenPitch = pitch;
+            toolSeenYaw = yaw;
+            Vector2 lagTarget = Vector2.ClampMagnitude(-turn * 0.6f, ToolMaxLag);
+            toolLag = Vector2.SmoothDamp(toolLag, lagTarget, ref toolLagVelocity, 0.08f,
+                                         Mathf.Infinity, Mathf.Max(deltaTime, 1e-4f));
+
+            float tug = recoil * recoil;
             toolRoot.localPosition = new Vector3(
                 Mathf.Sin(bob * 0.5f) * 0.008f,
-                Mathf.Abs(Mathf.Cos(bob * 0.5f)) * 0.008f - recoil * 0.03f,
-                -recoil * 0.12f);
+                Mathf.Abs(Mathf.Cos(bob * 0.5f)) * 0.008f - 0.004f * tug,
+                0.028f * tug - 0.012f * intake);
+            toolRoot.localRotation = Quaternion.Euler(toolLag.x - 0.6f * tug,
+                                                      ToolYaw + toolLag.y, 0f);
 
-            Color prong = (Color)world.Palette[3] * 0.42f;
-            float fill = targetPart != null ? 0.6f : 0f;
-            foreach (Renderer prongRenderer in toolProngs)
-                SetBoxColor(prongRenderer, prong, fill);
-        }
-
-        // ---- HUD ---------------------------------------------------------
-        // TODO: replace IMGUI with UI Toolkit and the Oxanium / JetBrains Mono
-        // fonts from the handoff once the TTFs are in the project.
-
-        private void OnGUI()
-        {
-            if (config == null || !config.ShowHud) return;
-
-            GUI.color = Color.white;
-            if (mode == GameMode.Attract)
-            {
-                DrawAttract();
-                return;
-            }
-
-            DrawSuspicionHud();
-            DrawBricksHud();
-            DrawVisibilityHud();
-            DrawCrosshair();
-            DrawHint();
-            if (inventoryOpen)
-                DrawInventory();
-            if (mode == GameMode.Busted)
-                DrawBusted();
-        }
-
-        private static float HudMargin => Mathf.Clamp(Screen.width * 0.024f, 16f, 32f);
-
-        private static void DrawRect(Rect rect, Color color)
-        {
-            Color previous = GUI.color;
-            GUI.color = color;
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = previous;
-        }
-
-        private void DrawAttract()
-        {
-            float margin = HudMargin;
-            GUI.Label(new Rect(margin, Screen.height - 330f, Screen.width - margin * 2f, 20f),
-                      "WORKING TITLE · FIRST-PERSON CONCEPT",
-                      HudStyle(11, TextAnchor.LowerLeft, HudCyan));
-
-            GUIStyle title = HudStyle(Mathf.Clamp(Screen.width / 10, 56, 176),
-                                      TextAnchor.LowerLeft, HudPink);
-            GUI.Label(new Rect(margin, Screen.height - 300f, Screen.width - margin * 2f, 220f),
-                      "UNBUILD", title);
-
-            GUI.Label(new Rect(margin, Screen.height - 105f, 560f, 50f),
-                      "The city is finished. Take it apart, brick by brick, before anyone notices.",
-                      HudStyle(16, TextAnchor.UpperLeft, HudInk));
-            GUI.Label(new Rect(margin, Screen.height - 52f, 600f, 30f),
-                      "CLICK TO PLAY",
-                      HudStyle(14, TextAnchor.UpperLeft, HudYellow));
-        }
-
-        private void DrawSuspicionHud()
-        {
-            float margin = HudMargin;
-            Color color = hunted ? Red : suspicion >= 60f ? Amber : HudCyan;
-
-            GUI.Label(new Rect(margin, margin, 200f, 20f),
-                      "SUSPICION", HudStyle(10, TextAnchor.UpperLeft, HudMuted));
-            GUI.Label(new Rect(margin, margin + 24f, 170f, 55f),
-                      Mathf.RoundToInt(suspicion).ToString("D3") + "%",
-                      HudStyle(44, TextAnchor.UpperLeft, color));
-
-            Color unlit = new Color(HudInk.r, HudInk.g, HudInk.b, 0.16f);
-            for (int i = 0; i < 20; i++)
-            {
-                DrawRect(new Rect(margin + i * 12f, margin + 82f, 9f, 4f),
-                         suspicion > i * 5f ? color : unlit);
-            }
-
-            string status = hunted ? "REPORTED"
-                : suspicion >= 60f ? "RUMORS SPREADING"
-                : suspicion >= 20f ? "SOMETHING IS OFF"
-                : "UNNOTICED";
-            GUI.Label(new Rect(margin, margin + 92f, 300f, 22f),
-                      status, HudStyle(13, TextAnchor.UpperLeft, color));
-        }
-
-        private void DrawBricksHud()
-        {
-            float margin = HudMargin;
-            float x = Screen.width - margin - 220f;
-            GUI.Label(new Rect(x, margin, 220f, 20f),
-                      "BRICKS TAKEN", HudStyle(10, TextAnchor.UpperRight, HudMuted));
-            GUI.Label(new Rect(x, margin + 24f, 220f, 55f),
-                      bricksTaken.ToString("D4"),
-                      HudStyle(44, TextAnchor.UpperRight, HudPink));
-
-            int total = Mathf.Max(world.TotalBricks, 1);
-            float integrity = 100f * (1f - bricksTaken / (float)total);
-            GUI.Label(new Rect(x, margin + 86f, 220f, 20f),
-                      "CITY INTEGRITY", HudStyle(10, TextAnchor.UpperRight, HudMuted));
-            GUI.Label(new Rect(x, margin + 104f, 220f, 30f),
-                      integrity.ToString("F4") + "%",
-                      HudStyle(18, TextAnchor.UpperRight, HudInk));
-        }
-
-        private void DrawVisibilityHud()
-        {
-            float margin = HudMargin;
-            float centerX = Screen.width * 0.5f;
-            bool watched = activeWatcherCount > 0;
-            GUI.Label(new Rect(centerX - 100f, margin, 200f, 26f),
-                      watched ? $"EYES ON YOU · {activeWatcherCount}" : "UNSEEN",
-                      HudStyle(12, TextAnchor.MiddleCenter, watched ? Amber : HudCyan));
-
-            if (!hunted) return;
-            string title = spotted ? "SPOTTED" : "PATROL INBOUND";
-            string sub = spotted
-                ? "BREAK LINE OF SIGHT"
-                : "STAY HIDDEN · " + Mathf.CeilToInt(huntExitTimer) + "s";
-            GUI.Label(new Rect(centerX - 250f, margin + 38f, 500f, 32f),
-                      title, HudStyle(24, TextAnchor.MiddleCenter, Red));
-            GUI.Label(new Rect(centerX - 250f, margin + 72f, 500f, 20f),
-                      sub, HudStyle(11, TextAnchor.MiddleCenter, HudInk));
-            DrawRect(new Rect(centerX - 110f, margin + 96f, 220f, 3f),
-                     new Color(HudInk.r, HudInk.g, HudInk.b, 0.16f));
-            DrawRect(new Rect(centerX - 110f, margin + 96f,
-                              220f * Mathf.Clamp01(lockMeter), 3f), Red);
-        }
-
-        private void DrawCrosshair()
-        {
-            bool canTake = targetPart != null;
-            Color color = canTake ? Color.white : new Color(HudInk.r, HudInk.g, HudInk.b, 0.7f);
-            float centerX = Screen.width * 0.5f;
-            float centerY = Screen.height * 0.5f;
-            DrawRect(new Rect(centerX - 1.5f, centerY - 1.5f, 3f, 3f), color);
-            DrawRect(new Rect(centerX - 18f, centerY - 0.5f, 9f, 1f), color);
-            DrawRect(new Rect(centerX + 9f, centerY - 0.5f, 9f, 1f), color);
-            DrawRect(new Rect(centerX - 0.5f, centerY - 18f, 1f, 9f), color);
-            DrawRect(new Rect(centerX - 0.5f, centerY + 9f, 1f, 9f), color);
-
-            if (canTake)
-            {
-                GUI.Label(new Rect(centerX - 60f, centerY + 30f, 120f, 20f),
-                          "TAKE", HudStyle(12, TextAnchor.MiddleCenter, Color.white));
-            }
-        }
-
-        private static void DrawFrame(Rect rect, Color color, float thickness)
-        {
-            DrawRect(new Rect(rect.x, rect.y, rect.width, thickness), color);
-            DrawRect(new Rect(rect.x, rect.yMax - thickness, rect.width, thickness), color);
-            DrawRect(new Rect(rect.x, rect.y, thickness, rect.height), color);
-            DrawRect(new Rect(rect.xMax - thickness, rect.y, thickness, rect.height), color);
-        }
-
-        private void DrawInventory()
-        {
-            DrawRect(new Rect(0f, 0f, Screen.width, Screen.height),
-                     new Color(0f, 0f, 0f, 0.7f));
-
-            // IMGUI sizes are in pixels, so grow the panel on tall screens to
-            // keep the text readable.
-            float s = Mathf.Max(1f, Screen.height / 1080f);
-            float width = 560f * s;
-            float height = 404f * s;
-            float pad = 28f * s;
-            Rect panel = new Rect((Screen.width - width) * 0.5f,
-                                  (Screen.height - height) * 0.5f, width, height);
-            DrawRect(panel, new Color(0.02f, 0.03f, 0.06f, 0.96f));
-            DrawFrame(panel, HudCyan, Mathf.Max(1f, Mathf.Round(1.5f * s)));
-
-            float x = panel.x + pad;
-            float y = panel.y + pad;
-            float inner = width - pad * 2f;
-
-            GUI.Label(new Rect(x, y, inner, 30f * s), "INVENTORY",
-                      HudStyle(Mathf.RoundToInt(22f * s), TextAnchor.MiddleLeft, HudCyan));
-            GUI.Label(new Rect(x, y, inner, 30f * s), "PAUSED · TAB TO CLOSE",
-                      HudStyle(Mathf.RoundToInt(13f * s), TextAnchor.MiddleRight, HudInk));
-            y += 46f * s;
-
-            GUI.Label(new Rect(x, y, inner, 20f * s), "BRICKS COLLECTED",
-                      HudStyle(Mathf.RoundToInt(14f * s), TextAnchor.UpperLeft, HudInk));
-            y += 20f * s;
-            GUI.Label(new Rect(x, y, inner, 80f * s), bricksTaken.ToString("D4"),
-                      HudStyle(Mathf.RoundToInt(64f * s), TextAnchor.UpperLeft, HudPink));
-            y += 86f * s;
-
-            GUI.Label(new Rect(x, y, inner, 20f * s), "BY COLOR",
-                      HudStyle(Mathf.RoundToInt(14f * s), TextAnchor.UpperLeft, HudInk));
-            y += 28f * s;
-
-            // One brick-shaped swatch per palette hue, three to a row.
-            Vector4[] palette = world.Palette;
-            float cell = inner / 3f;
-            float rowHeight = 48f * s;
-            for (int i = 0; i < bricksByColor.Length; i++)
-            {
-                float cellX = x + (i % 3) * cell;
-                float cellY = y + (i / 3) * rowHeight;
-                Color hue = new Color(palette[i].x, palette[i].y, palette[i].z, 1f);
-                Rect swatch = new Rect(cellX, cellY + 4f * s, 44f * s, 22f * s);
-                DrawRect(swatch, new Color(hue.r, hue.g, hue.b, 0.18f));
-                DrawFrame(swatch, hue, Mathf.Max(1f, Mathf.Round(2f * s)));
-                GUI.Label(new Rect(cellX + 56f * s, cellY, cell - 56f * s, 30f * s),
-                          bricksByColor[i].ToString("D4"),
-                          HudStyle(Mathf.RoundToInt(22f * s), TextAnchor.MiddleLeft, HudInk));
-            }
-            y += rowHeight * 2f + 14f * s;
-
-            DrawRect(new Rect(x, y, inner, 1f), new Color(HudInk.r, HudInk.g, HudInk.b, 0.25f));
-            y += 16f * s;
-
-            // The section under the crosshair, or failing that the last one robbed.
-            BuildingPart section = targetPart ?? lastTakenPart;
-            GUI.Label(new Rect(x, y, inner, 30f * s),
-                      targetPart != null ? "SECTION IN SIGHT" : "LAST SECTION",
-                      HudStyle(Mathf.RoundToInt(14f * s), TextAnchor.MiddleLeft, HudInk));
-            GUI.Label(new Rect(x, y, inner, 30f * s),
-                      section != null
-                          ? section.RemovedCount + " / " + section.Removed.Length + " TAKEN"
-                          : "NONE YET",
-                      HudStyle(Mathf.RoundToInt(18f * s), TextAnchor.MiddleRight, HudInk));
-        }
-
-        private void DrawHint()
-        {
-            float margin = HudMargin;
-            GUI.Label(new Rect(margin, Screen.height - 48f, 700f, 30f),
-                      hunted
-                          ? "WAIT UNTIL UNSEEN · BURROW INSIDE TO HIDE"
-                          : "WASD MOVE · SHIFT RUN · CLICK / E TAKE BRICK · TAB INVENTORY",
-                      HudStyle(10, TextAnchor.UpperLeft, HudMuted));
-        }
-
-        private void DrawBusted()
-        {
-            DrawRect(new Rect(0f, 0f, Screen.width, Screen.height),
-                     new Color(0f, 0f, 0f, 0.55f));
-            GUI.Label(new Rect(Screen.width * 0.5f - 400f,
-                               Screen.height * 0.5f - 100f, 800f, 180f),
-                      "BUSTED",
-                      HudStyle(Mathf.Clamp(Screen.width / 10, 56, 150),
-                               TextAnchor.MiddleCenter, Red));
-            GUI.Label(new Rect(Screen.width * 0.5f - 300f,
-                               Screen.height * 0.5f + 85f, 600f, 30f),
-                      "SOMEBODY SAW. RESETTING SUSPICION…",
-                      HudStyle(12, TextAnchor.MiddleCenter, HudInk));
-        }
-
-        private GUIStyle HudStyle(int fontSize, TextAnchor alignment, Color color)
-        {
-            // One dynamic font serves every size. Creating one per label per
-            // frame leaks fonts.
-            if (hudFont == null)
-                hudFont = Font.CreateDynamicFontFromOSFont("Arial", 16);
-
-            return new GUIStyle(GUI.skin.label)
-            {
-                font = hudFont,
-                fontSize = fontSize,
-                alignment = alignment,
-                wordWrap = false,
-                normal = { textColor = color }
-            };
+            // The emitter and the cells light the tool's own body. w of a
+            // position is 1 / range^2, w of a colour the source radius^2.
+            Vector3 corePosition = toolRoot.TransformPoint(ToolEmitter);
+            Vector3 cellPosition = toolRoot.TransformPoint(ToolCellBank);
+            Vector3 keyPosition = cameraComponent.transform.TransformPoint(ToolKeyLight);
+            float coreLight = 0.05f * coreFill;
+            toolLightPositions[0] = new Vector4(corePosition.x, corePosition.y, corePosition.z,
+                                                1f / (0.6f * 0.6f));
+            toolLightColors[0] = new Vector4(coreHue.r * coreLight, coreHue.g * coreLight,
+                                             coreHue.b * coreLight, 0.0004f);
+            toolLightPositions[1] = new Vector4(cellPosition.x, cellPosition.y, cellPosition.z,
+                                                1f / (0.4f * 0.4f));
+            toolLightColors[1] = new Vector4(cellLight.x * 0.03f, cellLight.y * 0.03f,
+                                             cellLight.z * 0.03f, 0.0004f);
+            toolLightPositions[2] = new Vector4(keyPosition.x, keyPosition.y, keyPosition.z,
+                                                1f / (3f * 3f));
+            toolLightColors[2] = ToolKeyColor;
+            Shader.SetGlobalVectorArray(ToolLightPosId, toolLightPositions);
+            Shader.SetGlobalVectorArray(ToolLightColorId, toolLightColors);
         }
     }
 }

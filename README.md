@@ -33,12 +33,33 @@ The scene holds a single bootstrap object. The city, camera, post-processing and
 
 Citizens walk the streets. If one sees you take a brick, suspicion rises, and enough of it brings a patrol. Wait until nobody is watching, or break line of sight, before you take the next one.
 
+## Tuning the look
+
+The default is a rain-soaked night: wet streets that mirror the city, haze, lit windows and holographic signs, with the brick outlines still the brightest thing on screen. Taking a brick breaks it into particles that stream into the scanner; that is visual only, and the brick counts the moment you click.
+
+Everything is adjustable on `Assets/NeonCity/NeonCityConfig.asset`. The switches take effect while the game is running.
+
+| Setting | Effect |
+| --- | --- |
+| Rain, Rain Intensity, Wetness | Turn the rain off or dry the streets out. Wetness 0 with Rain off gives a clear night. |
+| Reflections, Reflection Scale, Reflection Strength | The street mirror. It is the most expensive effect, so turn it off first on slow hardware. |
+| Surface Light, Local Lights | How much walls and street pick up light from signs, strobes and the take effect. Surface Light 0 returns the original pure black look. |
+| Signs, Sign Density, Sign Brightness, Beacons, Traffic | City dressing. |
+| Take Effect, Take Effect Duration | The particle effect when a brick is taken. |
+| Hud Glow, Hud Scale | HUD bloom and size. |
+
 ## Project layout
 
 | Path | Contents |
 | --- | --- |
-| `Assets/NeonCity/Scripts` | Runtime code: bootstrap, world generation, game loop, config |
-| `Assets/NeonCity/Shaders` | Hand-written URP shaders for buildings, ground and props |
+| `Assets/NeonCity/Scripts` | Runtime code: bootstrap, world generation, game loop, atmosphere, signs, reflections, HUD, config |
+| `Assets/NeonCity/Shaders` | Hand-written URP shaders for buildings, street, props, signs, sky, rain and the take effect |
 | `Assets/NeonCity/Editor` | The scene builder behind the Tools menu |
 | `Assets/NeonCity/Settings` | Render pipeline assets |
+| `Assets/NeonCity/Fonts` | HUD typefaces |
+| `Assets/NeonCity/UI` | Panel settings and theme for the HUD |
 | `Assets/NeonCity/NeonCityConfig.asset` | All gameplay and visual tunables in one place |
+
+## Credits
+
+The HUD uses [Oxanium](https://github.com/sevmeyer/oxanium) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), both under the SIL Open Font License 1.1. The licence texts sit next to the font files.

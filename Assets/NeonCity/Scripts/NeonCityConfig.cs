@@ -9,6 +9,8 @@ namespace NeonCity
         [Range(6f, 30f)] public float GlowRange = 16f;
         [Range(0f, 0.5f)] public float DistantFloor = 0.14f;
         [Range(0f, 2.5f)] public float Bloom = 1f;
+        [Tooltip("Brightness of every neon line. Lines above 1 pick up bloom.")]
+        [Range(0.5f, 4f)] public float NeonGain = 1.6f;
 
         [Header("World")]
         public float BlockPitch = 60f;
@@ -25,6 +27,46 @@ namespace NeonCity
         [Range(1f, 4f)] public float PixelMax = 2f;
         [Range(6f, 8f)] public float BeltSpacing = 8f;
 
+        [Header("Surfaces")]
+        [Tooltip("How strongly walls, street and props pick up light. 0 gives the original pure black look.")]
+        [Range(0f, 2f)] public float SurfaceLight = 1f;
+        [Tooltip("Brightness of the lit glass bricks that read as windows.")]
+        [Range(0f, 3f)] public float WindowGlow = 1f;
+        [Tooltip("Coloured light from signs, strobes and the take effect on nearby surfaces.")]
+        public bool LocalLights = true;
+        [Range(20f, 150f)] public float LightViewDistance = 70f;
+
+        [Header("Atmosphere")]
+        public bool Rain = true;
+        [Range(0f, 1f)] public float RainIntensity = 0.7f;
+        [Tooltip("0 is dry asphalt, 1 is soaked with standing puddles.")]
+        [Range(0f, 1f)] public float Wetness = 1f;
+        [Range(0f, 3f)] public float FogDensity = 1f;
+        [Range(0f, 3f)] public float SkyGlow = 1f;
+
+        [Header("Reflections")]
+        public bool Reflections = true;
+        [Tooltip("Resolution of the street reflection relative to the screen.")]
+        [Range(0.25f, 1f)] public float ReflectionScale = 0.5f;
+        [Range(0f, 2f)] public float ReflectionStrength = 1f;
+
+        [Header("City dressing")]
+        public bool Signs = true;
+        [Range(0f, 2f)] public float SignDensity = 1f;
+        [Range(0f, 3f)] public float SignBrightness = 1f;
+        public bool Beacons = true;
+        public bool Traffic = true;
+
+        [Header("Take effect")]
+        public bool TakeEffect = true;
+        [Range(0.2f, 1.2f)] public float TakeEffectDuration = 0.55f;
+
+        [Header("Post-processing")]
+        [Range(0f, 1f)] public float FilmGrain = 0.18f;
+        [Range(0f, 1f)] public float ChromaticAberration = 0.06f;
+        [Range(0f, 1f)] public float Vignette = 0.26f;
+        public bool AntiAliasing = true;
+
         [Header("Player")]
         [Range(0.1f, 15f)] public float WalkSpeed = 4.6f;
         [Range(1f, 20f)] public float RunSpeed = 8f;
@@ -35,6 +77,10 @@ namespace NeonCity
         [Header("Display")]
         public bool ShowTool = true;
         public bool ShowHud = true;
+        [Tooltip("How much the HUD blooms. 0 draws it flat.")]
+        [Range(0f, 3f)] public float HudGlow = 1f;
+        [Tooltip("Size of the HUD. 1 fits a 1080p screen and follows the screen height.")]
+        [Range(0.75f, 1.5f)] public float HudScale = 1f;
         public PaletteMode Palette = PaletteMode.Spectrum;
     }
 

@@ -15,6 +15,7 @@ MonoBehaviour:
   GlowRange: 16
   DistantFloor: 0.14
   Bloom: 1
+  NeonGain: 1.6
   BlockPitch: 60
   StreetWidth: 16
   BlockSize: 44
@@ -26,6 +27,29 @@ MonoBehaviour:
   PixelMin: 0.8
   PixelMax: 2
   BeltSpacing: 8
+  SurfaceLight: 1
+  WindowGlow: 1
+  LocalLights: 1
+  LightViewDistance: 70
+  Rain: 1
+  RainIntensity: 0.7
+  Wetness: 1
+  FogDensity: 1
+  SkyGlow: 1
+  Reflections: 1
+  ReflectionScale: 0.5
+  ReflectionStrength: 1
+  Signs: 1
+  SignDensity: 1
+  SignBrightness: 1
+  Beacons: 1
+  Traffic: 1
+  TakeEffect: 1
+  TakeEffectDuration: 0.55
+  FilmGrain: 0.18
+  ChromaticAberration: 0.06
+  Vignette: 0.26
+  AntiAliasing: 1
   WalkSpeed: 4.6
   RunSpeed: 8
   LookSensitivity: 0.0023
@@ -33,4 +57,6 @@ MonoBehaviour:
   TakeCooldown: 0.22
   ShowTool: 1
   ShowHud: 1
+  HudGlow: 1
+  HudScale: 1
   Palette: 0
