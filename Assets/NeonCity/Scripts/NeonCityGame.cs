@@ -30,7 +30,7 @@ namespace NeonCity
     }
 
     [DisallowMultipleComponent]
-    public sealed class NeonCityGame : MonoBehaviour
+    public sealed partial class NeonCityGame : MonoBehaviour
     {
         private sealed class Citizen
         {
@@ -60,22 +60,6 @@ namespace NeonCity
             public float Point;
             public int Look = -1;
             public bool Shown = true;
-        }
-
-        private sealed class PatrolCar
-        {
-            public Transform Root;
-            public Renderer RedLight;
-            public Renderer BlueLight;
-            public Vector2 Position;
-            public Vector2 LastKnown;
-            public bool SawPlayer;
-            public bool Arrived;
-
-            // Presentation only.
-            public Renderer[] TailLights;
-            public bool Stopped;
-            public int TailLook = -1;
         }
 
         private const float CitizenLoopSide = 48f;
@@ -117,11 +101,9 @@ namespace NeonCity
         private float huntExitTimer;
         private bool hunted;
         private bool spotted;
-        private Vector2 lastKnownPosition;
         private int activeWatcherCount;
 
         private readonly List<Citizen> citizens = new List<Citizen>();
-        private readonly List<PatrolCar> patrolCars = new List<PatrolCar>();
         private readonly System.Random random = new System.Random(50);
         private MaterialPropertyBlock propBlock;
         private Transform toolRoot;
@@ -161,6 +143,7 @@ namespace NeonCity
             boxMesh = CreateBoxMesh();
             CreateCitizens();
             CreateTool();
+            CreateHunt();
         }
 
         private void OnDestroy()
@@ -177,6 +160,7 @@ namespace NeonCity
             // Presentation only, so it keeps running while the game is paused or
             // busted: lights that stopped being submitted would go out.
             UpdatePatrolLights();
+            UpdateDumpsters();
             UpdateTool();
         }
 
@@ -233,9 +217,17 @@ namespace NeonCity
             }
 
             UpdateMovement(keyboard);
+            UpdateHiding();
+            RecordTrail();
             UpdateRayTarget();
-            if (clicked || (keyboard != null && keyboard.eKey.wasPressedThisFrame))
-                TakeBrick();
+
+            // E is the hand: it climbs into a dumpster under the crosshair and
+            // back out of one, and otherwise takes a brick like a click does.
+            bool use = keyboard != null && keyboard.eKey.wasPressedThisFrame;
+            if (use && Hidden) ClimbOut();
+            else if (use && targetDumpster >= 0) ClimbIn(targetDumpster);
+            else if (clicked || use) TakeBrick();
+
             UpdateCitizens();
             UpdatePatrols();
         }
@@ -257,9 +249,13 @@ namespace NeonCity
 
         private void UpdateMouseLook(Vector2 mouseDelta)
         {
+            // Climbing in turns the view by itself; the mouse takes over once settled.
+            if (Hidden && hideBlend < 1f) return;
+
             float degreesPerPixel = config.LookSensitivity * Mathf.Rad2Deg;
             yaw += mouseDelta.x * degreesPerPixel;
             pitch = Mathf.Clamp(pitch - mouseDelta.y * degreesPerPixel, -MaxPitch, MaxPitch);
+            if (Hidden) ClampHiddenLook();
             cameraComponent.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
         }
 
@@ -267,7 +263,7 @@ namespace NeonCity
         {
             Vector2 input = Vector2.zero;
             bool running = false;
-            if (keyboard != null)
+            if (keyboard != null && !Hidden)
             {
                 if (keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed) input.y += 1f;
                 if (keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed) input.y -= 1f;
@@ -286,9 +282,9 @@ namespace NeonCity
             Vector3 next = playerPosition + movement;
             next.x = Mathf.Clamp(next.x, -303f, 303f);
             next.z = Mathf.Clamp(next.z, -303f, 303f);
-            if (!world.IsInsideBuilding(new Vector3(next.x, 0f, playerPosition.z)))
+            if (!world.IsBlocked(new Vector3(next.x, 0f, playerPosition.z)))
                 playerPosition.x = next.x;
-            if (!world.IsInsideBuilding(new Vector3(playerPosition.x, 0f, next.z)))
+            if (!world.IsBlocked(new Vector3(playerPosition.x, 0f, next.z)))
                 playerPosition.z = next.z;
 
             if (movement.sqrMagnitude > 0f)
@@ -300,8 +296,37 @@ namespace NeonCity
 
         private void UpdateRayTarget()
         {
+            targetDumpster = -1;
+            if (Climbing)
+            {
+                // Nothing can be taken from inside a dumpster.
+                targetPart = null;
+                targetIndex = -1;
+                PublishAimTarget(false);
+                return;
+            }
+
             Ray ray = cameraComponent.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             world.TryGetTarget(ray, config.TakeReach, out targetPart, out targetIndex);
+
+            // A dumpster in front of the brick takes the crosshair instead.
+            float brickDistance = float.PositiveInfinity;
+            if (targetPart != null)
+            {
+                Vector3 size = targetPart.Bricks[targetIndex].SizeAndFx;
+                Vector3 min = targetPart.Bricks[targetIndex].MinAndColor;
+                if (new Bounds(min + size * 0.5f, size).IntersectRay(ray, out float hit))
+                    brickDistance = Mathf.Max(hit, 0f);
+            }
+            int dumpster = FindDumpster(ray, Mathf.Min(config.TakeReach, brickDistance),
+                                        out float dumpsterDistance);
+            if (dumpster >= 0)
+            {
+                // No reaching through it for the wall behind, either.
+                targetPart = null;
+                targetIndex = -1;
+                if (dumpsterDistance <= HideReach) targetDumpster = dumpster;
+            }
             PublishAimTarget(targetPart != null);
         }
 
@@ -631,6 +656,7 @@ namespace NeonCity
                 float distance = toPlayer.magnitude;
                 citizen.SeesPlayer =
                     mode == NeonGameMode.Play &&
+                    !Hidden &&
                     distance < 30f &&
                     Vector2.Dot(facing, toPlayer) / (distance + 1e-6f) > 0.3f &&
                     !world.IsSegmentBlocked(position, playerFlat);
@@ -795,256 +821,6 @@ namespace NeonCity
             return count;
         }
 
-        // ---- Patrols -----------------------------------------------------
-
-        // Width of the red / blue cross-fade as a fraction of the pulse: 40 ms.
-        private const float StrobeFade = 0.24f;
-        private const float StrobeIntensity = 20f;
-        private const float StrobeRange = 22f;
-        private const float HeadlightIntensity = 5f;
-        private const float HeadlightRange = 12f;
-
-        // Brightness of a roof lamp's lens, off and lit. Kept low enough that
-        // the lit lamp stays its own colour instead of bleaching to white.
-        private const float LensOff = 0.1f;
-        private const float LensLit = 1.1f;
-
-        // Purer than the red and blue of the rest of the game, for the same reason.
-        private static readonly Color StrobeRed = new Color(1f, 0.03f, 0.05f);
-        private static readonly Color StrobeBlue = new Color(0.03f, 0.12f, 1f);
-        private static readonly Color HeadlightWhite = new Color(1f, 0.92f, 0.78f);
-        private static readonly Vector3 StrobeMount = new Vector3(0f, 2f, -0.2f);
-        private static readonly Vector3 HeadlightPool = new Vector3(0f, 0.8f, 6f);
-
-        private static readonly Vector4 CarPaint = new Vector4(0.030f, 0.033f, 0.040f, 0.85f);
-        private static readonly Vector4 CarGlass = new Vector4(0.010f, 0.012f, 0.016f, 0.95f);
-        private static readonly Vector4 CarRubber = new Vector4(0.014f, 0.014f, 0.015f, 0.25f);
-        private static readonly Vector4 CarLens = new Vector4(0.02f, 0.02f, 0.02f, 0.9f);
-
-        private void BeginHunt()
-        {
-            hunted = true;
-            lockMeter = 0f;
-            huntExitTimer = 12f;
-            lastKnownPosition = new Vector2(playerPosition.x, playerPosition.z);
-
-            for (int i = 0; i < 2; i++)
-            {
-                float angle = (float)(random.NextDouble() * Mathf.PI * 2f);
-                float distance = 80f + (float)random.NextDouble() * 60f;
-                Vector2 position = lastKnownPosition +
-                                   new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * distance;
-                position.x = Mathf.Clamp(position.x, -288f, 288f);
-                position.y = Mathf.Clamp(position.y, -288f, 288f);
-                patrolCars.Add(CreatePatrol(position));
-            }
-        }
-
-        private PatrolCar CreatePatrol(Vector2 position)
-        {
-            // Local +Z is the car's forward.
-            Transform root = new GameObject("Patrol Car").transform;
-            root.SetParent(transform, false);
-            root.position = new Vector3(position.x, 0f, position.y);
-
-            // Shell: sills, shoulder line and cabin.
-            CreateBox("Body", root, new Vector3(0f, 0.53f, 0f),
-                      new Vector3(2f, 0.62f, 4.6f), White, 1f, 0f, CarPaint);
-            CreateBox("Shoulder", root, new Vector3(0f, 0.95f, -0.05f),
-                      new Vector3(1.92f, 0.22f, 4.36f), White, 0.5f, 0f, CarPaint);
-            CreateBox("Cabin", root, new Vector3(0f, 1.4f, -0.2f),
-                      new Vector3(1.8f, 0.7f, 2.4f), White, 1f, 0f, CarPaint);
-
-            // Glass stands a little proud of the cabin so it does not fight it for depth.
-            Color glassTint = PoliceBlue * 0.6f;
-            CreateBox("Windscreen", root, new Vector3(0f, 1.42f, 1f),
-                      new Vector3(1.62f, 0.5f, 0.05f), glassTint, 0.5f, 0.02f, CarGlass);
-            CreateBox("Rear Window", root, new Vector3(0f, 1.42f, -1.4f),
-                      new Vector3(1.62f, 0.5f, 0.05f), glassTint, 0.5f, 0.02f, CarGlass);
-            for (int side = -1; side <= 1; side += 2)
-            {
-                CreateBox("Side Window", root, new Vector3(0.9f * side, 1.44f, -0.2f),
-                          new Vector3(0.05f, 0.46f, 2f), glassTint, 0.5f, 0.02f, CarGlass);
-                CreateBox("Stripe", root, new Vector3(1.005f * side, 0.72f, 0f),
-                          new Vector3(0.02f, 0.1f, 3.3f), PoliceBlue, 0f, 1.6f, CarLens);
-                CreateBox("Headlight", root, new Vector3(0.65f * side, 0.62f, 2.31f),
-                          new Vector3(0.4f, 0.14f, 0.04f), HeadlightWhite, 0f, 6f, CarLens);
-                CreateBox("Push Bar", root, new Vector3(0.38f * side, 0.6f, 2.4f),
-                          new Vector3(0.07f, 0.5f, 0.06f), White, 0.3f, 0f, CarRubber);
-                for (int end = -1; end <= 1; end += 2)
-                {
-                    CreateBox("Wheel", root, new Vector3(0.95f * side, 0.32f, 1.45f * end),
-                              new Vector3(0.22f, 0.64f, 0.64f), White, 0f, 0f, CarRubber);
-                }
-            }
-            CreateBox("Front Bumper", root, new Vector3(0f, 0.36f, 2.34f),
-                      new Vector3(1.84f, 0.26f, 0.12f), White, 0.3f, 0f, CarRubber);
-            CreateBox("Rear Bumper", root, new Vector3(0f, 0.36f, -2.34f),
-                      new Vector3(1.9f, 0.22f, 0.1f), White, 0.3f, 0f, CarRubber);
-            CreateBox("Grille", root, new Vector3(0f, 0.62f, 2.305f),
-                      new Vector3(0.74f, 0.14f, 0.03f), White, 0.3f, 0f, CarRubber);
-            CreateBox("Antenna", root, new Vector3(-0.62f, 2.05f, -1.15f),
-                      new Vector3(0.025f, 0.6f, 0.025f), White, 0.4f, 0f, CarRubber);
-
-            Renderer[] tailLights =
-            {
-                CreateBox("Tail Light L", root, new Vector3(-0.7f, 0.7f, -2.31f),
-                          new Vector3(0.35f, 0.1f, 0.04f), Red, 0f, 2.5f, CarLens),
-                CreateBox("Tail Light R", root, new Vector3(0.7f, 0.7f, -2.31f),
-                          new Vector3(0.35f, 0.1f, 0.04f), Red, 0f, 2.5f, CarLens)
-            };
-
-            // Roof bar: red on the driver's side, blue on the other.
-            CreateBox("Light Bar", root, new Vector3(0f, 1.79f, -0.2f),
-                      new Vector3(1.5f, 0.08f, 0.46f), White, 0.3f, 0f, CarRubber);
-            CreateBox("Bar Centre", root, new Vector3(0f, 1.9f, -0.2f),
-                      new Vector3(0.26f, 0.13f, 0.3f), White, 0.4f, 0.3f, CarLens);
-            Renderer red = CreateBox("Red Light", root, new Vector3(-0.46f, 1.91f, -0.2f),
-                                     new Vector3(0.56f, 0.16f, 0.38f), StrobeRed, 1f, LensOff, CarLens);
-            Renderer blue = CreateBox("Blue Light", root, new Vector3(0.46f, 1.91f, -0.2f),
-                                      new Vector3(0.56f, 0.16f, 0.38f), StrobeBlue, 1f, LensOff, CarLens);
-
-            return new PatrolCar
-            {
-                Root = root,
-                RedLight = red,
-                BlueLight = blue,
-                Position = position,
-                LastKnown = position,
-                TailLights = tailLights
-            };
-        }
-
-        private void UpdatePatrols()
-        {
-            if (!hunted) return;
-            spotted = false;
-            Vector2 playerFlat = new Vector2(playerPosition.x, playerPosition.z);
-            float nearestSeeingCar = float.PositiveInfinity;
-
-            foreach (PatrolCar car in patrolCars)
-            {
-                float distance = Vector2.Distance(car.Position, playerFlat);
-                bool sees = distance < 60f &&
-                            !world.IsSegmentBlocked(car.Position, playerFlat);
-
-                if (sees)
-                {
-                    car.SawPlayer = true;
-                    car.Arrived = true;
-                    car.LastKnown = playerFlat;
-                    lastKnownPosition = playerFlat;
-                    spotted = true;
-                    nearestSeeingCar = Mathf.Min(nearestSeeingCar, distance);
-                }
-                else if (Vector2.Distance(car.Position, lastKnownPosition) < 70f)
-                {
-                    car.Arrived = true;
-                }
-
-                float speed = sees ? 17f : 13f;
-                Vector2 target = car.SawPlayer ? car.LastKnown : lastKnownPosition;
-                Vector2 direction = target - car.Position;
-                // Pull up a few metres short of the target instead of parking on it.
-                car.Stopped = direction.sqrMagnitude <= 7f * 7f;
-                if (!car.Stopped)
-                {
-                    direction.Normalize();
-                    car.Position += direction * (speed * Time.deltaTime);
-                    car.Root.SetPositionAndRotation(
-                        new Vector3(car.Position.x, 0f, car.Position.y),
-                        Quaternion.LookRotation(new Vector3(direction.x, 0f, direction.y),
-                                                Vector3.up));
-                }
-            }
-
-            if (spotted)
-            {
-                huntExitTimer = 12f;
-                lockMeter += (0.22f + 0.5f * Mathf.Clamp01(1f - nearestSeeingCar / 40f)) *
-                             Time.deltaTime;
-                if (lockMeter >= 1f)
-                {
-                    mode = NeonGameMode.Busted;
-                    bustedTimer = 2.6f;
-                }
-                return;
-            }
-
-            lockMeter = Mathf.Max(0f, lockMeter - 0.15f * Time.deltaTime);
-
-            // The 12 s countdown only runs once a patrol has actually arrived.
-            bool anyArrived = false;
-            foreach (PatrolCar car in patrolCars)
-                anyArrived |= car.Arrived;
-            if (!anyArrived) return;
-
-            huntExitTimer -= Time.deltaTime;
-            if (huntExitTimer <= 0f) EndHunt();
-        }
-
-        /// <summary>
-        /// Roof strobes, brake lights and the light the cars throw on the city.
-        /// Every car flashes on the same clock: red and blue alternate at
-        /// 1.9 Hz with a short cross-fade, never faster.
-        /// </summary>
-        private void UpdatePatrolLights()
-        {
-            if (patrolCars.Count == 0) return;
-
-            float clock = Mathf.Sin(Time.time * SharedPulseRate);
-            float red = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-StrobeFade, StrobeFade, clock));
-            float blue = 1f - red;
-            Vector3 strobe = new Vector3(
-                StrobeRed.r * red + StrobeBlue.r * blue,
-                StrobeRed.g * red + StrobeBlue.g * blue,
-                StrobeRed.b * red + StrobeBlue.b * blue) * StrobeIntensity;
-            Vector3 headlight = new Vector3(HeadlightWhite.r, HeadlightWhite.g, HeadlightWhite.b) *
-                                HeadlightIntensity;
-
-            foreach (PatrolCar car in patrolCars)
-            {
-                // A lens that is off keeps a little of its colour, so the bar
-                // always reads as one red and one blue lamp.
-                Paint(car.RedLight, StrobeRed, 1f, Mathf.Lerp(LensOff, LensLit, red), CarLens, NoFx);
-                Paint(car.BlueLight, StrobeBlue, 1f, Mathf.Lerp(LensOff, LensLit, blue), CarLens, NoFx);
-
-                int tailLook = car.Stopped ? 1 : 0;
-                if (tailLook != car.TailLook)
-                {
-                    car.TailLook = tailLook;
-                    foreach (Renderer tailLight in car.TailLights)
-                        Paint(tailLight, Red, 0f, car.Stopped ? 5f : 2.5f, CarLens, NoFx);
-                }
-
-                lights.Submit(car.Root.TransformPoint(StrobeMount), strobe, StrobeRange, 0.5f);
-            }
-
-            // Dynamic lights are few. The strobes of every car go in before any
-            // headlight, so a headlight is what is dropped when they run out.
-            foreach (PatrolCar car in patrolCars)
-            {
-                lights.Submit(car.Root.TransformPoint(HeadlightPool), headlight,
-                              HeadlightRange, 1f);
-            }
-        }
-
-        private void ClearPatrols()
-        {
-            foreach (PatrolCar car in patrolCars)
-                Destroy(car.Root.gameObject);
-            patrolCars.Clear();
-        }
-
-        private void EndHunt()
-        {
-            hunted = false;
-            spotted = false;
-            suspicion = 55f;
-            lockMeter = 0f;
-            ClearPatrols();
-        }
-
         private void ResetAfterBust()
         {
             suspicion = 0f;
@@ -1052,6 +828,8 @@ namespace NeonCity
             spotted = false;
             lockMeter = 0f;
             ClearPatrols();
+            LeaveHideout();
+            ResetTrail();
 
             playerPosition = new Vector3(5f, 0f, 30f);
             yaw = 0f;
@@ -1206,9 +984,19 @@ namespace NeonCity
 
         private void UpdateTool()
         {
-            bool show = config.ShowTool && mode != NeonGameMode.Attract;
+            // Put away while the player is inside a dumpster.
+            bool show = config.ShowTool && mode != NeonGameMode.Attract && hideBlend < 0.5f;
             if (toolRoot.gameObject.activeSelf != show)
+            {
                 toolRoot.gameObject.SetActive(show);
+                if (!show)
+                {
+                    // Its lamps go out with it, or they would light the inside
+                    // of the dumpster from wherever the tool was last held.
+                    System.Array.Clear(toolLightColors, 0, toolLightColors.Length);
+                    Shader.SetGlobalVectorArray(ToolLightColorId, toolLightColors);
+                }
+            }
             if (!show) return;
 
             float deltaTime = Time.deltaTime;

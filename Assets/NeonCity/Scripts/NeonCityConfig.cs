@@ -74,6 +74,14 @@ namespace NeonCity
         [Range(1f, 12f)] public float TakeReach = 5.5f;
         [Range(0.05f, 1f)] public float TakeCooldown = 0.22f;
 
+        [Header("Patrol")]
+        [Tooltip("How fast officers run, as a multiple of the player's run speed.")]
+        [Range(0.8f, 1.5f)] public float OfficerSpeed = 1.1f;
+        [Tooltip("Seconds the patrol can still follow your trail after losing sight of you.")]
+        [Range(0f, 20f)] public float TrailMemory = 8f;
+        [Tooltip("Dumpsters in the alleys to hide in.")]
+        public bool Dumpsters = true;
+
         [Header("Display")]
         public bool ShowTool = true;
         public bool ShowHud = true;
