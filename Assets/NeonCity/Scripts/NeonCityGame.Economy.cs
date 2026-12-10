@@ -115,6 +115,7 @@ namespace NeonCity
             LastSaleCredits = bagWorth;
             LastSaleTime = Time.time;
             EmptyBag();
+            SaveGame();
         }
 
         /// <summary>The patrol keeps whatever was not sold in time.</summary>

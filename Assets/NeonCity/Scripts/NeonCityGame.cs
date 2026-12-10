@@ -145,6 +145,7 @@ namespace NeonCity
             CreateTool();
             CreateHunt();
             CreateKiosks();
+            LoadGame();
         }
 
         private void OnDestroy()
@@ -157,6 +158,7 @@ namespace NeonCity
             if (world == null) return;
 
             Simulate();
+            UpdateSaving();
 
             // Presentation only, so it keeps running while the game is paused or
             // busted: lights that stopped being submitted would go out.
@@ -184,6 +186,7 @@ namespace NeonCity
                 Vector3 cameraPosition = cameraComponent.transform.position;
                 playerPosition = new Vector3(cameraPosition.x, 0f, cameraPosition.z);
                 UpdateCitizens();
+                UpdateWipe(keyboard);
 
                 bool start = clicked ||
                              (keyboard != null && keyboard.enterKey.wasPressedThisFrame);
@@ -200,7 +203,11 @@ namespace NeonCity
 
             // The inventory pauses the game: nothing below runs while it is open.
             if (keyboard != null && keyboard.tabKey.wasPressedThisFrame)
+            {
                 inventoryOpen = !inventoryOpen;
+                // A pause is a good moment to put everything on disk.
+                if (inventoryOpen) SaveIfDirty();
+            }
             if (inventoryOpen) return;
 
             if (Cursor.lockState != CursorLockMode.Locked)
@@ -249,6 +256,13 @@ namespace NeonCity
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
             if (toolRoot != null) toolRoot.gameObject.SetActive(config.ShowTool);
+
+            // Quitting does not shake a patrol off: it is still out.
+            if (resumeHunt)
+            {
+                resumeHunt = false;
+                BeginHunt();
+            }
         }
 
         private void UpdateMouseLook(Vector2 mouseDelta)
@@ -399,6 +413,7 @@ namespace NeonCity
             take.SuspicionDelta = suspicion - suspicionBefore;
             PublishAimTarget(false);
             BrickTaken?.Invoke(take);
+            SaveSoon();
         }
 
         private NeonTakeEvent DescribeTake(BoxInstance brick, int colorIndex)
