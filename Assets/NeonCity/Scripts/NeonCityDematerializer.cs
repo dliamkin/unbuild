@@ -212,7 +212,7 @@ namespace NeonCity
         }
 
         private float TimeScale =>
-            NominalDuration / Mathf.Clamp(config.TakeEffectDuration, 0.05f, 5f);
+            NominalDuration / Mathf.Clamp(game.TakeEffectDuration, 0.05f, 5f);
 
         public void Play(NeonTakeEvent take)
         {

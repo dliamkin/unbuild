@@ -26,10 +26,11 @@ The scene holds a single bootstrap object. The city, camera, post-processing and
 | Mouse | Look |
 | W A S D or arrow keys | Move |
 | Shift | Run |
-| Left click or E | Take the brick under the crosshair |
+| Left click or E | Take the brick under the crosshair. Hold it down to keep taking |
 | E at a dumpster | Climb in to hide. E again climbs out |
 | Left click or E at a kiosk | Sell everything in the bag |
-| Tab | Inventory: the bag, what it is worth, and your credits |
+| 1 to 4 at a kiosk | Buy the upgrade with that number on the kiosk's board |
+| Tab | Inventory: the bag, what it is worth, your credits and your upgrades |
 | Hold Delete on the title screen | Wipe the saved game and start over |
 
 ## How it plays
@@ -56,7 +57,7 @@ Kiosks buy bricks. They stand deep in the alleys, far fewer of them than dumpste
 
 Only what you have sold is safe. A bust costs you the bag, but never your credits. The vendors also pull their shutters down while a patrol is out, so a full bag has to survive the hunt before it can be sold.
 
-Credits have nothing to buy yet. Upgrades come next.
+Credits buy upgrades, at the same kiosks.
 
 | Setting | Effect |
 | --- | --- |
@@ -66,9 +67,27 @@ Credits have nothing to buy yet. Upgrades come next.
 | Bust Takes Bag | Turn off to keep the bag after a bust. |
 | Kiosk Spacing | One kiosk stands in every square of this many blocks a side. 3 by default. Read when the city is built, so change it before pressing Play. |
 
+## Upgrades
+
+Look at an open kiosk and its board appears beside the crosshair. It lists four upgrades: what each one is now, what the next level makes it, and the price. Press the number of a row to buy it. A row you cannot afford is dimmed, and the board says how many credits are missing if you try.
+
+| Upgrade | Effect |
+| --- | --- |
+| Bag | More bricks per trip: 24 to start with, 256 at the most. |
+| Scanner | Less time between takes: from 0.22 s down to 0.09 s. Hold the button and the tool keeps taking at that rate. |
+| Reach | The tool reaches further: from 5.5 m up to 12 m. From 8.5 m on it gets at bricks above 10 m, which pay double. |
+| Silencer | A take nobody sees raises suspicion less: from 2 down to 0.6. A take somebody sees counts as before. |
+
+Every level costs more than the last. Upgrades are kept for good. A bust does not touch them, and they are part of the saved game, so wiping the saved game resets them.
+
+| Setting | Effect |
+| --- | --- |
+| Bag Upgrades, Scanner Upgrades, Reach Upgrades, Silencer Upgrades | The levels a kiosk sells, in order: the value after each purchase and its price. An empty list leaves that upgrade at its starting value. |
+| Bag Capacity, Take Cooldown, Take Reach, Take Suspicion | The starting values, before any upgrade. |
+
 ## Saving
 
-The game saves itself. Credits, the bag, suspicion and every brick you have taken are written to disk a few seconds after they change, and at once when you sell, get busted, open the inventory or quit. The next session starts with the same holes in the same walls. It always starts at the same corner, though: where you stood is not kept.
+The game saves itself. Credits, upgrades, the bag, suspicion and every brick you have taken are written to disk a few seconds after they change, and at once when you sell, get busted, open the inventory or quit. The next session starts with the same holes in the same walls. It always starts at the same corner, though: where you stood is not kept.
 
 Quitting does not shake a patrol off. Leave during a hunt and the patrol is out again when you come back.
 
