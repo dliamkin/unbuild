@@ -179,7 +179,7 @@ namespace NeonCity
             coolDown = Mathf.Max(0f, coolDown - Time.deltaTime);
             recoil = Mathf.MoveTowards(recoil, 0f, Time.deltaTime * 4f);
 
-            if (mode != NeonGameMode.Play || inventoryOpen)
+            if (mode != NeonGameMode.Play || inventoryOpen || shopOpen)
                 PublishAimTarget(false);
 
             if (mode == NeonGameMode.Attract)
@@ -204,13 +204,20 @@ namespace NeonCity
             }
 
             // The inventory pauses the game: nothing below runs while it is open.
-            if (keyboard != null && keyboard.tabKey.wasPressedThisFrame)
+            if (!shopOpen && keyboard != null && keyboard.tabKey.wasPressedThisFrame)
             {
                 inventoryOpen = !inventoryOpen;
                 // A pause is a good moment to put everything on disk.
                 if (inventoryOpen) SaveIfDirty();
             }
             if (inventoryOpen) return;
+
+            // So does the shop of a kiosk.
+            if (shopOpen)
+            {
+                UpdateShop(keyboard);
+                return;
+            }
 
             if (Cursor.lockState != CursorLockMode.Locked)
             {
@@ -232,7 +239,7 @@ namespace NeonCity
             RecordTrail();
             UpdateRayTarget();
 
-            UpdateShop(keyboard);
+            if (TryOpenShop(keyboard)) return;
 
             // E is the hand: it climbs into a dumpster under the crosshair and
             // back out of one, and otherwise does what a click does: sell at a

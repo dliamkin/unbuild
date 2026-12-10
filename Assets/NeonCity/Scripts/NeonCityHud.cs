@@ -14,13 +14,13 @@ using GlyphRenderMode = UnityEngine.TextCore.LowLevel.GlyphRenderMode;
 namespace NeonCity
 {
     /// <summary>
-    /// All 2D: the heads-up display, the title screen, the inventory and the
-    /// busted screen. Built from code with UI Toolkit, drawn into a transparent
-    /// texture and put into the game camera on both sides of post-processing
-    /// (see NeonHudComposite.shader).
+    /// All 2D: the heads-up display, the title screen, the inventory, the
+    /// shop of a kiosk and the busted screen. Built from code with UI Toolkit,
+    /// drawn into a transparent texture and put into the game camera on both
+    /// sides of post-processing (see NeonHudComposite.shader).
     /// </summary>
     [DisallowMultipleComponent]
-    public sealed class NeonCityHud : MonoBehaviour
+    public sealed partial class NeonCityHud : MonoBehaviour
     {
         // ---- Layout, in panel units. One unit is one pixel on a 1080p screen.
         private const float ReferenceHeight = 1080f;
@@ -109,8 +109,7 @@ namespace NeonCity
         private const string HintHunted = "CARS KEEP TO THE STREET · E AT A DUMPSTER TO HIDE";
         private const string HintHidden = "E CLIMB OUT · MOUSE LOOK";
         private const string HintFull = "BAG FULL · SELL IT AT A KIOSK IN THE ALLEYS";
-        private const string HintKiosk = "CLICK / E SELL THE BAG · 1 TO 4 BUY AN UPGRADE";
-        private const string ShopFootPlain = "PRESS ITS NUMBER TO BUY";
+        private const string HintKiosk = "CLICK / E SELL THE BAG · F UPGRADES";
         private const string BustedPlain = "SOMEBODY SAW. RESETTING SUSPICION…";
         private const string StartFresh = "CLICK TO PLAY";
         private const string StartSaved = "CLICK TO CONTINUE";
@@ -307,30 +306,6 @@ namespace NeonCity
         private Color takeTint = Color.white;
         private string sellLabel = "SELL";
         private int sellWorth = -1;
-
-        // The board of the kiosk under the crosshair: what it sells.
-        private const float ShopWidth = 372f;
-        private const float ShopHead = 34f;
-        private const float ShopRowHeight = 30f;
-        private const float ShopOpenTime = 0.12f;
-        private const float ShopFlashTime = 0.5f;
-        private const float ShopShortTime = 2f;
-        private const int ShopAffordable = 0;
-        private const int ShopTooDear = 1;
-        private const int ShopSoldOut = 2;
-
-        private Plate shopPlate;
-        private Fader shopFade;
-        private float shopShow;
-        private Label shopFoot;
-        private int shopShort = -1;
-        private readonly Plate[] shopRows = new Plate[NeonCityGame.UpgradeCount];
-        private readonly Label[] shopNames = new Label[NeonCityGame.UpgradeCount];
-        private readonly Label[] shopEffects = new Label[NeonCityGame.UpgradeCount];
-        private readonly Label[] shopPrices = new Label[NeonCityGame.UpgradeCount];
-        private readonly int[] shopLevels = { -1, -1, -1, -1 };
-        private readonly int[] shopStates = { -1, -1, -1, -1 };
-        private readonly float[] shopFlashes = new float[NeonCityGame.UpgradeCount];
 
         private Plate hintPlate;
         private Fader hintFade;
@@ -671,7 +646,7 @@ namespace NeonCity
             bool glow = config.HudGlow > 0f;
             if (glow) hudTexture.GenerateMips();
 
-            bool aiming = game.Mode == NeonGameMode.Play && !game.InventoryOpen;
+            bool aiming = game.Mode == NeonGameMode.Play && !game.InventoryOpen && !game.ShopOpen;
             compositeMaterial.SetTexture(HudTexId, hudTexture);
             compositeMaterial.SetVector(HudTexSizeId, new Vector4(
                 hudTexture.width, hudTexture.height, 1f / hudTexture.width, 1f / hudTexture.height));
@@ -704,6 +679,7 @@ namespace NeonCity
             BuildPlay();
             BuildBusted();
             BuildInventory();
+            BuildShop();
             Relayout();
         }
 
@@ -817,7 +793,7 @@ namespace NeonCity
             BuildTopCentre();
             BuildHint();
             BuildCrosshair();
-            BuildShop();
+            BuildKioskPrompt();
         }
 
         private void BuildSuspicion()
@@ -1071,65 +1047,6 @@ namespace NeonCity
             takeFade.Set(0f);
         }
 
-        /// <summary>What the kiosk under the crosshair sells, on a board to the right of it.</summary>
-        private void BuildShop()
-        {
-            int count = NeonCityGame.UpgradeCount;
-            float foot = ShopHead + ShopRowHeight * count;
-            float height = foot + 34f;
-
-            VisualElement centre = Layer(playLayer);
-            shopPlate = Track(new Plate
-            {
-                Under = WithAlpha(PlateColor, DarkAlpha(0.7f)), Chamfer = PlateChamfer,
-                Border = PlateEdge, BorderWidth = 1f,
-                Corners = Plate.TopRight, Rail = Yellow, RailWidth = 2f
-            });
-            shopPlate.style.position = Position.Absolute;
-            shopPlate.style.left = Length.Percent(50f);
-            shopPlate.style.top = Length.Percent(50f);
-            shopPlate.style.marginLeft = 120f;
-            shopPlate.style.marginTop = -height * 0.5f;
-            shopPlate.style.width = ShopWidth;
-            shopPlate.style.height = height;
-            centre.Add(shopPlate);
-            shopFade = new Fader(shopPlate);
-            shopFade.Set(0f);
-
-            Label title = Text(shopPlate, monoMedium, 11f, Muted, 3.3f, "KIOSK · UPGRADES");
-            Place(title, 16f, 11f);
-            Hairline(shopPlate, 16f, 30f, ShopWidth - 32f, WithAlpha(Ink, LightAlpha(0.16f)));
-
-            for (int i = 0; i < count; i++)
-            {
-                // The row is a plate so that it can flash.
-                Plate row = Track(new Plate());
-                Place(row, 6f, ShopHead + i * ShopRowHeight, ShopWidth - 12f, ShopRowHeight);
-                shopPlate.Add(row);
-                shopRows[i] = row;
-
-                Plate key = Track(new Plate { Border = WithAlpha(Ink, LightAlpha(0.5f)), BorderWidth = 1f });
-                Place(key, 10f, 6f, 18f, 18f);
-                row.Add(key);
-                Label digit = Text(key, monoMedium, 11f, Ink, 0f, Digits[i + 1]);
-                Place(digit, 0f, 2f, 18f, float.NaN);
-                digit.style.unityTextAlign = TextAnchor.UpperCenter;
-
-                shopNames[i] = Text(row, monoMedium, 11f, Ink, 2.2f, UpgradeNames[i]);
-                Place(shopNames[i], 38f, 8f);
-                shopEffects[i] = Text(row, monoRegular, 11f, Muted, 0.6f, "");
-                Place(shopEffects[i], 134f, 8f);
-                shopPrices[i] = Text(row, oxMedium, 16f, Yellow, 0.5f, "");
-                shopPrices[i].style.position = Position.Absolute;
-                shopPrices[i].style.right = 10f;
-                shopPrices[i].style.top = 5f;
-            }
-
-            Hairline(shopPlate, 16f, foot + 4f, ShopWidth - 32f, WithAlpha(Ink, LightAlpha(0.16f)));
-            shopFoot = Text(shopPlate, monoRegular, 10f, Muted, 1.1f, ShopFootPlain);
-            Place(shopFoot, 16f, foot + 13f);
-        }
-
         private void BuildBusted()
         {
             bustedLayer = Layer(root);
@@ -1290,6 +1207,7 @@ namespace NeonCity
             RefreshPlay(now, deltaTime, mode, snap);
             RefreshBusted(now, deltaTime, mode, snap);
             RefreshInventory(deltaTime, mode, snap);
+            RefreshShop(now, deltaTime, mode, snap);
             RefreshAlarm(now, deltaTime, snap);
         }
 
@@ -1401,7 +1319,7 @@ namespace NeonCity
             RefreshPill(now, snap);
             RefreshHunt(now, deltaTime, snap);
             RefreshCrosshair(now, deltaTime, mode, snap);
-            RefreshShop(now, deltaTime, mode, snap);
+            RefreshKioskPrompt(deltaTime, mode, snap);
             RefreshHint(now, snap);
         }
 
@@ -1748,7 +1666,8 @@ namespace NeonCity
         private void RefreshCrosshair(float now, float deltaTime, NeonGameMode mode, bool snap)
         {
             // No crosshair inside a dumpster: there is nothing to aim at.
-            bool aiming = mode == NeonGameMode.Play && !game.InventoryOpen && !game.Hidden;
+            bool aiming = mode == NeonGameMode.Play && !game.InventoryOpen && !game.ShopOpen &&
+                          !game.Hidden;
             if (bootDone) crosshairFade.Set(aiming ? 1f : 0f);
 
             bool canTake = aiming && game.TargetPart != null;
@@ -1794,86 +1713,6 @@ namespace NeonCity
             crosshairGap = gap;
             crosshair.Set(gap, canAct ? Color.white : WithAlpha(Ink, LightAlpha(0.7f)));
             takeFade.Set(!labelled ? 0f : canTake && !full && !canHide && !ready ? 0.45f : 1f);
-        }
-
-        /// <summary>
-        /// The board of an open kiosk under the crosshair. Each row is one
-        /// upgrade: what it is now, what the next level makes it, and the
-        /// price. A row flashes yellow when it is bought and red when the
-        /// credits do not cover it.
-        /// </summary>
-        private void RefreshShop(float now, float deltaTime, NeonGameMode mode, bool snap)
-        {
-            bool show = mode == NeonGameMode.Play && !game.InventoryOpen && !game.Hidden &&
-                        game.AimingAtKiosk && game.KioskOpen;
-            shopShow = snap ? (show ? 1f : 0f)
-                            : Mathf.MoveTowards(shopShow, show ? 1f : 0f, deltaTime / ShopOpenTime);
-            shopFade.Set(shopShow);
-            if (shopShow <= 0f) return;
-
-            int credits = game.Credits;
-            for (int i = 0; i < shopRows.Length; i++)
-            {
-                NeonUpgrade upgrade = (NeonUpgrade)i;
-                int level = game.UpgradeLevel(upgrade);
-                int price = game.UpgradePrice(upgrade);
-                if (level != shopLevels[i])
-                {
-                    shopLevels[i] = level;
-                    string current = UpgradeText(upgrade, game.UpgradeValue(upgrade));
-                    shopEffects[i].text = price < 0
-                        ? current + UpgradeUnits[i]
-                        : current + " > " + UpgradeText(upgrade, game.UpgradeValueAt(upgrade, level + 1)) +
-                          UpgradeUnits[i];
-                    shopPrices[i].text = price < 0 ? "MAX" : price + " CR";
-                }
-
-                int state = price < 0 ? ShopSoldOut : credits >= price ? ShopAffordable : ShopTooDear;
-                if (state != shopStates[i])
-                {
-                    shopStates[i] = state;
-                    shopNames[i].style.color = state == ShopAffordable ? Ink : Muted;
-                    shopPrices[i].style.color = state == ShopAffordable ? Yellow
-                        : state == ShopSoldOut ? Cyan
-                        : WithAlpha(Muted, 0.7f);
-                }
-
-                float bought = game.LastPurchase == upgrade
-                    ? 1f - Mathf.Clamp01((now - game.LastPurchaseTime) / ShopFlashTime) : 0f;
-                float declined = game.LastDecline == upgrade
-                    ? 1f - Mathf.Clamp01((now - game.LastDeclineTime) / ShopFlashTime) : 0f;
-                float flash = Mathf.Max(bought, declined);
-                if (!Mathf.Approximately(flash, shopFlashes[i]))
-                {
-                    shopFlashes[i] = flash;
-                    shopRows[i].SetFill(WithAlpha(bought >= declined ? Yellow : Red, LightAlpha(0.4f * flash)));
-                }
-            }
-
-            // After a purchase the credits did not cover, the foot of the
-            // board says how much is missing.
-            int missing = now - game.LastDeclineTime < ShopShortTime
-                ? Mathf.Max(0, game.UpgradePrice(game.LastDecline) - credits)
-                : 0;
-            if (missing != shopShort)
-            {
-                shopShort = missing;
-                shopFoot.text = missing > 0 ? missing + " CR SHORT" : ShopFootPlain;
-                shopFoot.style.color = missing > 0 ? Amber : Muted;
-            }
-        }
-
-        /// <summary>An upgrade's value as the board and the inventory write it.</summary>
-        private static string UpgradeText(NeonUpgrade upgrade, float value)
-        {
-            System.Globalization.CultureInfo plain = System.Globalization.CultureInfo.InvariantCulture;
-            switch (upgrade)
-            {
-                case NeonUpgrade.Bag: return Mathf.RoundToInt(value).ToString(plain);
-                case NeonUpgrade.Scanner: return value.ToString("0.00", plain);
-                case NeonUpgrade.Reach: return value.ToString("0.0", plain);
-                default: return "+" + value.ToString("0.0", plain);
-            }
         }
 
         /// <summary>The prompt at a kiosk, with what the bag would fetch.</summary>
@@ -2522,7 +2361,7 @@ namespace NeonCity
             }
 
             /// <summary>Moves every corner of a convex clockwise polygon inward by a distance.</summary>
-            private static void Inset(Vector2[] source, int count, float distance, Vector2[] result)
+            public static void Inset(Vector2[] source, int count, float distance, Vector2[] result)
             {
                 for (int i = 0; i < count; i++)
                 {

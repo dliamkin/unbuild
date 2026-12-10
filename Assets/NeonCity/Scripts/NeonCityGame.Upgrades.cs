@@ -3,7 +3,7 @@ using UnityEngine.InputSystem;
 
 namespace NeonCity
 {
-    /// <summary>What a kiosk sells. The order is the order on its board and of the number keys.</summary>
+    /// <summary>What a kiosk sells. The order is the order of the cards in its shop and of the number keys.</summary>
     public enum NeonUpgrade
     {
         /// <summary>Bricks the bag holds.</summary>
@@ -21,15 +21,20 @@ namespace NeonCity
 
     // Upgrades. Credits buy a bigger bag, a faster scanner, a longer reach
     // and a quieter tool, one level at a time and each level dearer than the
-    // last. Any open kiosk sells them: look at it and press the number on
-    // its board. Levels are kept for good; a bust does not touch them.
+    // last. Any open kiosk sells them: look at it, press F for its shop and
+    // then the number of an item. Levels are kept for good; a bust does not
+    // touch them.
     public sealed partial class NeonCityGame
     {
         public const int UpgradeCount = 4;
 
         private readonly int[] upgradeLevels = new int[UpgradeCount];
+        private bool shopOpen;
 
         // ---- Read-only state for the HUD and effects ----------------------
+
+        /// <summary>The shop of a kiosk is on screen. The game is paused while it is.</summary>
+        public bool ShopOpen => shopOpen;
 
         /// <summary>Time.time of the last purchase, or a large negative number.</summary>
         public float LastPurchaseTime { get; private set; } = -1000f;
@@ -110,10 +115,28 @@ namespace NeonCity
 
         // ---- Buying ------------------------------------------------------
 
-        /// <summary>At a kiosk, the number keys buy what its board lists.</summary>
+        /// <summary>F at an open kiosk opens its shop. True when it did.</summary>
+        private bool TryOpenShop(Keyboard keyboard)
+        {
+            if (keyboard == null || !keyboard.fKey.wasPressedThisFrame) return false;
+            if (targetKiosk < 0 || !KioskOpen) return false;
+
+            shopOpen = true;
+            scanning = false;
+            // A pause is a good moment to put everything on disk.
+            SaveIfDirty();
+            return true;
+        }
+
+        /// <summary>In the shop the number keys buy, and F or Escape leaves.</summary>
         private void UpdateShop(Keyboard keyboard)
         {
-            if (targetKiosk < 0 || keyboard == null) return;
+            if (keyboard == null) return;
+            if (keyboard.fKey.wasPressedThisFrame || keyboard.escapeKey.wasPressedThisFrame)
+            {
+                shopOpen = false;
+                return;
+            }
 
             for (int i = 0; i < UpgradeCount; i++)
             {

@@ -29,7 +29,8 @@ The scene holds a single bootstrap object. The city, camera, post-processing and
 | Left click or E | Take the brick under the crosshair. Hold it down to keep taking |
 | E at a dumpster | Climb in to hide. E again climbs out |
 | Left click or E at a kiosk | Sell everything in the bag |
-| 1 to 4 at a kiosk | Buy the upgrade with that number on the kiosk's board |
+| F at a kiosk | Open the kiosk's shop. F or Escape closes it |
+| 1 to 4 in the shop | Buy the upgrade with that number |
 | Tab | Inventory: the bag, what it is worth, your credits and your upgrades |
 | Hold Delete on the title screen | Wipe the saved game and start over |
 
@@ -69,7 +70,9 @@ Credits buy upgrades, at the same kiosks.
 
 ## Upgrades
 
-Look at an open kiosk and its board appears beside the crosshair. It lists four upgrades: what each one is now, what the next level makes it, and the price. Press the number of a row to buy it. A row you cannot afford is dimmed, and the board says how many credits are missing if you try.
+Look at an open kiosk and a prompt beside the crosshair says how many upgrades your credits cover. Press F and the kiosk's shop opens over the paused game. It has a card for each of the four upgrades: a picture of the item, its level, what the next level makes it, and the price. Press the number of a card to buy it, and F or Escape to leave.
+
+An item you can afford is lit and turns on its stand. One you cannot afford is dimmed and stands still, and its card says how many credits are missing.
 
 | Upgrade | Effect |
 | --- | --- |
@@ -84,10 +87,11 @@ Every level costs more than the last. Upgrades are kept for good. A bust does no
 | --- | --- |
 | Bag Upgrades, Scanner Upgrades, Reach Upgrades, Silencer Upgrades | The levels a kiosk sells, in order: the value after each purchase and its price. An empty list leaves that upgrade at its starting value. |
 | Bag Capacity, Take Cooldown, Take Reach, Take Suspicion | The starting values, before any upgrade. |
+| Shop Spin Time | Seconds an item you can afford takes to turn once in the shop. 1.6 by default. |
 
 ## Saving
 
-The game saves itself. Credits, upgrades, the bag, suspicion and every brick you have taken are written to disk a few seconds after they change, and at once when you sell, get busted, open the inventory or quit. The next session starts with the same holes in the same walls. It always starts at the same corner, though: where you stood is not kept.
+The game saves itself. Credits, upgrades, the bag, suspicion and every brick you have taken are written to disk a few seconds after they change, and at once when you sell, buy an upgrade, get busted, open the inventory or a shop, or quit. The next session starts with the same holes in the same walls. It always starts at the same corner, though: where you stood is not kept.
 
 Quitting does not shake a patrol off. Leave during a hunt and the patrol is out again when you come back.
 
