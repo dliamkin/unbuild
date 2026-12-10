@@ -105,12 +105,12 @@ namespace NeonCity
         private const string LabelFull = "BAG FULL";
         private const string LabelClosed = "CLOSED · PATROL ABOUT";
         private const string LabelEmpty = "NOTHING TO SELL";
-        private const string HintCalm = "WASD MOVE · SHIFT RUN · CLICK / E TAKE BRICK · TAB INVENTORY";
+        private const string HintCalm = "WASD MOVE · SHIFT RUN · SPACE JUMP · CLICK / E TAKE BRICK · TAB INVENTORY";
         private const string HintHunted = "CARS KEEP TO THE STREET · E AT A DUMPSTER TO HIDE";
         private const string HintHidden = "E CLIMB OUT · MOUSE LOOK";
         private const string HintFull = "BAG FULL · SELL IT AT A KIOSK IN THE ALLEYS";
         private const string HintKiosk = "CLICK / E SELL THE BAG · F UPGRADES";
-        private const string HintCalmLadder = "WASD MOVE · SHIFT RUN · CLICK / E TAKE BRICK · Q LADDER · TAB INVENTORY";
+        private const string HintCalmLadder = "WASD MOVE · SHIFT RUN · SPACE JUMP · CLICK / E TAKE BRICK · Q LADDER · TAB INVENTORY";
         private const string HintLadder = "W / S CLIMB · SHIFT FASTER · Q SLIDE DOWN · CLICK / E TAKE BRICK";
         private const string HintNoLadder = "NO LADDER YET · A KIOSK IN THE ALLEYS SELLS ONE";
         private const string HintNoWall = "NO PLACE FOR THE LADDER HERE · FACE A WALL UP CLOSE";
@@ -277,6 +277,7 @@ namespace NeonCity
         private int creditsFrom;
         private int creditsTo = -1;
         private float creditsStart = -1000f;
+        private bool creditsLanding;
         private float shownSale = -1000f;
 
         private Plate pill;
@@ -314,8 +315,6 @@ namespace NeonCity
         private Fader takeFade;
         private float crosshairGap = 9f;
         private Color takeTint = Color.white;
-        private string sellLabel = "SELL";
-        private int sellWorth = -1;
 
         private Plate hintPlate;
         private Fader hintFade;
@@ -713,6 +712,7 @@ namespace NeonCity
             foreach (VisualElement hairline in hairlines)
                 hairline.style.height = thin;
             FitShop();
+            FitKioskPrompt();
             RepaintDrawn();
         }
 
@@ -812,6 +812,7 @@ namespace NeonCity
             BuildCrosshair();
             BuildKioskPrompt();
             BuildLadder();
+            BuildSale();
         }
 
         private void BuildSuspicion()
@@ -1338,10 +1339,11 @@ namespace NeonCity
             RefreshSuspicion(now, snap);
             RefreshBricks(now, snap);
             RefreshBag(now, snap);
+            RefreshSale(now);
             RefreshPill(now, snap);
             RefreshHunt(now, deltaTime, snap);
             RefreshCrosshair(now, deltaTime, mode, snap);
-            RefreshKioskPrompt(deltaTime, mode, snap);
+            RefreshKioskPrompt(now, deltaTime, mode, snap);
             RefreshLadder(now, deltaTime, mode, snap);
             RefreshHint(now, snap);
         }
@@ -1542,29 +1544,47 @@ namespace NeonCity
                 bagPlate.SetFill(WithAlpha(sold >= refused ? Yellow : Amber, LightAlpha(0.3f * flash)));
             }
 
-            // Credits count up to their new value.
+            // What the last sale brought fades out next to the label, and the
+            // bricks it took set off from the crosshair.
+            bool landing = false;
+            if (sale != shownSale)
+            {
+                shownSale = sale;
+                creditsChip.text = "+" + game.LastSaleCredits;
+                // A count that went by the bricks of an earlier sale is
+                // done with them.
+                creditsLanding = false;
+                landing = !snap && BeginSale(sale, now);
+            }
+            creditsChipFade.Set(1f - Mathf.Clamp01((now - sale - 2f * ChipHoldTime) / ChipFadeTime));
+
+            // Credits count up to their new value: by a share with every
+            // brick of a sale that lands, and in their own time after
+            // anything else.
             int credits = game.Credits;
             if (credits != creditsTo)
             {
                 creditsFrom = snap || creditsTo < 0 ? credits : shownCredits;
                 creditsTo = credits;
+                creditsLanding = landing;
                 creditsStart = now;
             }
-            float t = Mathf.Clamp01((now - creditsStart) / CreditsCountTime);
-            int value = Mathf.RoundToInt(Mathf.Lerp(creditsFrom, creditsTo, t * (2f - t)));
+            float t;
+            if (creditsLanding)
+            {
+                t = saleBurst.Landed(now);
+            }
+            else
+            {
+                t = Mathf.Clamp01((now - creditsStart) / CreditsCountTime);
+                t *= 2f - t;
+            }
+            int value = Mathf.RoundToInt(Mathf.Lerp(creditsFrom, creditsTo, t));
             if (value != shownCredits)
             {
                 shownCredits = value;
                 creditsValue.text = value.ToString();
             }
-
-            // What the last sale brought fades out next to the label.
-            if (sale != shownSale)
-            {
-                shownSale = sale;
-                creditsChip.text = "+" + game.LastSaleCredits;
-            }
-            creditsChipFade.Set(1f - Mathf.Clamp01((now - sale - 2f * ChipHoldTime) / ChipFadeTime));
         }
 
         private void RefreshPill(float now, bool snap)
@@ -1696,18 +1716,20 @@ namespace NeonCity
             bool canTake = aiming && game.TargetPart != null;
             bool canHide = aiming && game.AimingAtDumpster;
             bool atKiosk = aiming && game.AimingAtKiosk;
+            bool shut = atKiosk && !game.KioskOpen;
             bool full = canTake && game.BagFull;
             bool canSell = atKiosk && game.KioskOpen && game.BagCount > 0;
             // Whether a click would do anything. The label also says why not.
             bool canAct = (canTake && !full) || canHide || canSell;
-            bool labelled = canTake || canHide || atKiosk;
+            // An open kiosk says what it is good for in the prompt beside
+            // the crosshair. A shut one only has this to say.
+            bool labelled = canTake || canHide || shut;
             if (labelled)
             {
                 // From the second pay band up, the label says what the height is worth.
                 int pays = canTake ? game.TargetPayFactor : 1;
                 string label = canHide ? LabelHide
-                    : canSell ? SellLabel()
-                    : atKiosk ? (game.KioskOpen ? LabelEmpty : LabelClosed)
+                    : shut ? LabelClosed
                     : full ? LabelFull
                     : pays > 1 ? TakeText[Mathf.Min(pays, TakeText.Length - 1)]
                     : LabelTake;
@@ -1739,18 +1761,6 @@ namespace NeonCity
             crosshairGap = gap;
             crosshair.Set(gap, canAct ? Color.white : WithAlpha(Ink, LightAlpha(0.7f)));
             takeFade.Set(!labelled ? 0f : canTake && !full && !canHide && !ready ? 0.45f : 1f);
-        }
-
-        /// <summary>The prompt at a kiosk, with what the bag would fetch.</summary>
-        private string SellLabel()
-        {
-            int worth = game.BagWorth;
-            if (worth != sellWorth)
-            {
-                sellWorth = worth;
-                sellLabel = "SELL · " + worth + " CR";
-            }
-            return sellLabel;
         }
 
         private float HintOpacity(float now)

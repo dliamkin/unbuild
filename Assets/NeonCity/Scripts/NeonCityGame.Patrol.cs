@@ -1881,6 +1881,7 @@ namespace NeonCity
 
             hideReturn = playerPosition;
             hideFrom = cameraComponent.transform.position;
+            Land();
             hideYawFrom = yaw;
             hidePitchFrom = pitch;
             playerPosition = new Vector3(dumpster.Center.x, 0f, dumpster.Center.y);

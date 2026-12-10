@@ -16,6 +16,28 @@ namespace NeonCity
         private const int KioskLitLook = 1;
         private const int KioskClosedLook = 2;
 
+        // The awning, in the kiosk's own space: how high it is hinged, how
+        // far behind the front, how far it comes out and how it hangs.
+        private const float KioskAwningHeight = 2.3f;
+        private const float KioskAwningInset = 0.05f;
+        private const float KioskAwningReach = 0.6f;
+        private const float KioskAwningTilt = 18f;
+        private const float KioskHeadClearance = 0.2f;  // kept between the view and the awning
+
+        // Out from the middle of the kiosk to the awning's edge, and how low
+        // that edge hangs.
+        private static readonly float KioskAwningOut =
+            0.5f * NeonCityWorld.KioskDepth - KioskAwningInset +
+            KioskAwningReach * Mathf.Cos(KioskAwningTilt * Mathf.Deg2Rad);
+        private static readonly float KioskAwningLow =
+            KioskAwningHeight - 0.02f - KioskAwningReach * Mathf.Sin(KioskAwningTilt * Mathf.Deg2Rad);
+
+        // A sale shows on the kiosk that made it.
+        private const float KioskCheerTime = 0.7f;      // its lights swell and fade
+        private const float KioskHopTime = 0.26f;       // a brick on its counter, up and down
+        private const float KioskHopGap = 0.08f;        // from one brick to the next
+        private const float KioskHopHeight = 0.09f;
+
         private static readonly Color KioskOrange = new Color(1f, 0.3f, 0.04f);
         private static readonly Vector4 KioskPaint = new Vector4(0.045f, 0.032f, 0.022f, 0.4f);
         private static readonly Vector4 KioskDark = new Vector4(0.012f, 0.011f, 0.010f, 0.3f);
@@ -29,7 +51,9 @@ namespace NeonCity
             public Renderer Sign;
             public Renderer Lamp;
             public Renderer[] Wares;
+            public Vector3[] WareRest;
             public bool Shown = true;
+            public bool Lively;
             public int Look = -1;
         }
 
@@ -41,6 +65,7 @@ namespace NeonCity
         private static readonly int[] KioskWareHues = { 0, 3, 5, 1 };
 
         private readonly int[] bagByColor = new int[6];
+        private readonly int[] soldByColor = new int[6];
         private int bagCount;
         private int bagWorth;
         private int credits;
@@ -49,6 +74,7 @@ namespace NeonCity
         private Transform kioskGroup;
         private float kioskTimer;
         private int targetKiosk = -1;
+        private int saleKiosk = -1;
         private PaletteMode kioskPalette;
 
         // ---- Read-only state for the HUD ---------------------------------
@@ -70,6 +96,10 @@ namespace NeonCity
         /// <summary>Time.time of the most recent sale, or a large negative number.</summary>
         public float LastSaleTime { get; private set; } = -1000f;
         public int LastSaleCredits { get; private set; }
+
+        /// <summary>Bricks that sale handed over, and how many of each colour.</summary>
+        public int LastSaleCount { get; private set; }
+        public IReadOnlyList<int> LastSaleByColor => soldByColor;
 
         /// <summary>Time.time of the last take the full bag refused.</summary>
         public float LastRefusalTime { get; private set; } = -1000f;
@@ -125,7 +155,10 @@ namespace NeonCity
 
             credits += bagWorth;
             LastSaleCredits = bagWorth;
+            LastSaleCount = bagCount;
+            System.Array.Copy(bagByColor, soldByColor, bagByColor.Length);
             LastSaleTime = Time.time;
+            saleKiosk = targetKiosk;
             EmptyBag();
             SaveGame();
         }
@@ -160,8 +193,9 @@ namespace NeonCity
 
             float length = NeonCityWorld.KioskLength;
             float front = NeonCityWorld.KioskDepth * 0.5f;
-            Transform awning = CreatePivot("Awning", root, new Vector3(0f, 2.3f, front - 0.05f));
-            awning.localRotation = Quaternion.Euler(18f, 0f, 0f);
+            Transform awning = CreatePivot("Awning", root,
+                                           new Vector3(0f, KioskAwningHeight, front - KioskAwningInset));
+            awning.localRotation = Quaternion.Euler(KioskAwningTilt, 0f, 0f);
 
             var model = new KioskModel { Root = root, Shell = new Renderer[KioskLines.Length] };
             model.Shell[0] = CreateBox("Base", root, new Vector3(0f, 0.5f, -0.05f),
@@ -181,8 +215,8 @@ namespace NeonCity
             model.Shell[5] = CreateBox("Roof", root, new Vector3(0f, 2.36f, 0f),
                                        new Vector3(length + 0.08f, 0.12f, 1f),
                                        KioskOrange, 0f, 0f, KioskDark);
-            model.Shell[6] = CreateBox("Awning", awning, new Vector3(0f, 0f, 0.3f),
-                                       new Vector3(length + 0.08f, 0.04f, 0.6f),
+            model.Shell[6] = CreateBox("Awning", awning, new Vector3(0f, 0f, 0.5f * KioskAwningReach),
+                                       new Vector3(length + 0.08f, 0.04f, KioskAwningReach),
                                        KioskOrange, 0f, 0f, KioskDark);
 
             // The hatch glows while the vendor is in. The sign and the lamp
@@ -197,6 +231,7 @@ namespace NeonCity
 
             // A few bricks on the counter, a tenth of the size of the real ones.
             model.Wares = new Renderer[KioskWareHues.Length];
+            model.WareRest = new Vector3[KioskWareHues.Length];
             for (int i = 0; i < model.Wares.Length; i++)
             {
                 bool upper = i == model.Wares.Length - 1;
@@ -205,8 +240,76 @@ namespace NeonCity
                     : new Vector3(-0.6f + 0.26f * i, 1.11f, 0.24f);
                 model.Wares[i] = CreateBox("Ware", root, position, new Vector3(0.2f, 0.1f, 0.1f),
                                            White, 0f, 0f, KioskDark);
+                model.WareRest[i] = position;
             }
             return model;
+        }
+
+        /// <summary>
+        /// How far the view can rise above its usual height at a place. The
+        /// awning of a kiosk hangs over where its customers stand. It is only
+        /// drawn, and a jump would carry the view straight through it.
+        /// </summary>
+        private float Headroom(Vector3 position)
+        {
+            IReadOnlyList<NeonKiosk> kiosks = world.Kiosks;
+            float outTo = KioskAwningOut + KioskHeadClearance;
+            float aside = 0.5f * NeonCityWorld.KioskLength + 0.04f + KioskHeadClearance;
+            for (int i = 0; i < kiosks.Count; i++)
+            {
+                // Across the counter, and out from the wall.
+                NeonKiosk kiosk = kiosks[i];
+                float dx = position.x - kiosk.Center.x;
+                float dz = position.z - kiosk.Center.y;
+                float across = dz * kiosk.Facing.x - dx * kiosk.Facing.y;
+                float outward = dx * kiosk.Facing.x + dz * kiosk.Facing.y;
+                if (Mathf.Abs(across) > aside || Mathf.Abs(outward) > outTo) continue;
+
+                // The view also rocks with every step.
+                return Mathf.Max(0f, KioskAwningLow - KioskHeadClearance - config.EyeHeight - StepBob);
+            }
+            return float.PositiveInfinity;
+        }
+
+        /// <summary>
+        /// A sale shows on the kiosk that made it: its lights swell and fade,
+        /// and the bricks on its counter hop, one after the other. Gives how
+        /// much brighter the kiosk is for it, from 0 to 1.
+        /// </summary>
+        private float CheerKiosk(KioskModel model, bool open)
+        {
+            float since = Time.time - LastSaleTime;
+            bool lively = open && since >= 0f && since < KioskCheerTime;
+            if (!lively && !model.Lively) return 0f;
+
+            model.Lively = lively;
+            if (!lively)
+            {
+                // Over: back to how the kiosk looks otherwise.
+                PaintKiosk(model, model.Look);
+                for (int i = 0; i < model.Wares.Length; i++)
+                {
+                    model.Wares[i].transform.SetLocalPositionAndRotation(
+                        model.WareRest[i], Quaternion.identity);
+                }
+                return 0f;
+            }
+
+            float glow = 1f - Mathf.SmoothStep(0f, 1f, since / KioskCheerTime);
+            bool lit = model.Look == KioskLitLook;
+            Paint(model.Hatch, KioskOrange, 0.6f, (lit ? 0.3f : 0.2f) + 0.35f * glow, KioskGlass, NoFx);
+            Paint(model.Sign, KioskOrange, 0f, (lit ? 2.4f : 1.8f) + 3f * glow, KioskGlass, NoFx);
+            Paint(model.Lamp, KioskOrange, 0f, 2.4f + 3f * glow, KioskGlass, NoFx);
+
+            for (int i = 0; i < model.Wares.Length; i++)
+            {
+                // Up and down once, with a wobble on the way.
+                float hop = Mathf.Clamp01((since - KioskHopGap * i) / KioskHopTime);
+                model.Wares[i].transform.SetLocalPositionAndRotation(
+                    model.WareRest[i] + new Vector3(0f, KioskHopHeight * 4f * hop * (1f - hop), 0f),
+                    Quaternion.Euler(0f, 0f, 14f * Mathf.Sin(2f * Mathf.PI * hop)));
+            }
+            return glow;
         }
 
         /// <summary>The kiosk the ray reaches first within the distance, or -1.</summary>
@@ -275,13 +378,15 @@ namespace NeonCity
 
                 int look = !open ? KioskClosedLook : i == lit ? KioskLitLook : KioskOpenLook;
                 if (look != model.Look || repaint) PaintKiosk(model, look);
+                float cheer = i == saleKiosk ? CheerKiosk(model, open) : 0f;
 
                 if (!open || distance >= KioskLightDistance) continue;
                 float level = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(
                     KioskLightDistance - 10f, KioskLightDistance, distance));
                 Vector3 facing = new Vector3(kiosks[i].Facing.x, 0f, kiosks[i].Facing.y);
                 Vector3 lamp = new Vector3(kiosks[i].Center.x, 2f, kiosks[i].Center.y) + facing * 0.9f;
-                Vector3 glow = new Vector3(KioskOrange.r, KioskOrange.g, KioskOrange.b) * (10f * level);
+                Vector3 glow = new Vector3(KioskOrange.r, KioskOrange.g, KioskOrange.b) *
+                               (10f * level * (1f + cheer));
                 lights.Submit(new NeonLight(lamp, glow, 9f, 0.5f, facing, 0.35f));
             }
         }

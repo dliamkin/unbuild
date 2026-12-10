@@ -70,6 +70,8 @@ namespace NeonCity
         [Header("Player")]
         [Range(0.1f, 15f)] public float WalkSpeed = 4.6f;
         [Range(1f, 20f)] public float RunSpeed = 8f;
+        [Tooltip("How high Space lifts the view, in metres. 0 turns jumping off.")]
+        [Range(0f, 2f)] public float JumpHeight = 1f;
         [Range(0.0001f, 0.01f)] public float LookSensitivity = 0.0023f;
         [Range(1f, 12f)] public float TakeReach = 5.5f;
         [Range(0.05f, 1f)] public float TakeCooldown = 0.22f;
