@@ -10,10 +10,14 @@ namespace NeonCity
     // each upgrade: a picture of the item, what the next level makes it, and
     // the price. The picture is a small model made of boxes and prisms, drawn
     // here as filled faces and lines. It turns while the credits cover the
-    // price and stands still when they do not.
+    // price and stands still when they do not, and then a strip under the
+    // price says how much is still missing.
+    //
+    // The mouse is free while the shop is open. The panel itself never hears
+    // from it: the game reads the mouse and asks ShopPointedAt what is there.
     public sealed partial class NeonCityHud
     {
-        private const string ShopFootKeys = "1 TO 4 BUY · F CLOSE";
+        private const string ShopFootKeys = "CLICK / 1 TO 4 BUY · F CLOSE";
         private const string ShopFootPaused = "GAME PAUSED";
         private const string ShopMaxed = "MAX LEVEL";
         private const string AffordDone = "EVERYTHING BOUGHT";
@@ -28,9 +32,19 @@ namespace NeonCity
 
         private const float ShopPad = 24f;
         private const float CardWidth = 220f;
-        private const float CardHeight = 324f;
+        private const float CardHeight = 336f;
         private const float CardGap = 12f;
         private const float CardsTop = 76f;
+        private const float IconTop = 36f;
+        private const float IconHeight = 144f;
+        // The foot of a card is one tall button, or the price with the
+        // strip that says what is missing under it.
+        private const float FootTop = 268f;
+        private const float PriceHeight = 30f;
+        private const float ShortHeight = 24f;
+        private const float FootHeight = PriceHeight + 4f + ShortHeight;
+        private const int ShortSegments = 20;
+        private const float CloseSize = 26f;
         private const float ShopPanelWidth = ShopPad * 2f + CardWidth * NeonCityGame.UpgradeCount +
                                              CardGap * (NeonCityGame.UpgradeCount - 1);
         private const float ShopPanelHeight = CardsTop + CardHeight + 58f;
@@ -38,11 +52,19 @@ namespace NeonCity
         private const float ShopFlashTime = 0.5f;
         private const float ShopPopTime = 0.35f;
         private const float ShopShortTime = 2f;
+        private const float ShortShowTime = 0.15f;
+        private const float ShortFill = 0.16f;
+        private const float ShortFlashFill = 0.5f;
+        private const float ShopHotFill = 0.4f;
         private const float ShopDearOpacity = 0.5f;
         private const float ShopDoneOpacity = 0.85f;
         private const int ShopAffordable = 0;
         private const int ShopTooDear = 1;
         private const int ShopSoldOut = 2;
+
+        // Orange: between the yellow of what can be bought and the red of a
+        // refusal, and close to the light of the kiosk itself.
+        private static readonly Color Caution = new Color32(0xFF, 0x96, 0x2E, 0xFF);
 
         // The prompt at a kiosk.
         private Plate kioskPrompt;
@@ -63,6 +85,9 @@ namespace NeonCity
         private int shopCreditsTo = -1;
         private float shopCreditsStart = -1000f;
         private int shopCreditsShown = -1;
+        private Plate shopCloseBox;
+        private Cross shopCloseCross;
+        private int shopCloseLook = -1;
         private readonly Plate[] shopCards = new Plate[NeonCityGame.UpgradeCount];
         private readonly ItemIcon[] shopIcons = new ItemIcon[NeonCityGame.UpgradeCount];
         private readonly Pips[] shopPips = new Pips[NeonCityGame.UpgradeCount];
@@ -71,11 +96,19 @@ namespace NeonCity
         private readonly Label[] shopLevelLabels = new Label[NeonCityGame.UpgradeCount];
         private readonly Label[] shopEffects = new Label[NeonCityGame.UpgradeCount];
         private readonly Label[] shopBuyLabels = new Label[NeonCityGame.UpgradeCount];
-        private readonly Label[] shopPriceLabels = new Label[NeonCityGame.UpgradeCount];
+        private readonly Label[] shopLeaves = new Label[NeonCityGame.UpgradeCount];
+        // The strip under a price the credits do not cover.
+        private readonly Plate[] shopShorts = new Plate[NeonCityGame.UpgradeCount];
+        private readonly Fader[] shopShortFades = new Fader[NeonCityGame.UpgradeCount];
         private readonly Label[] shopShortLabels = new Label[NeonCityGame.UpgradeCount];
+        private readonly Label[] shopShortShares = new Label[NeonCityGame.UpgradeCount];
+        private readonly Pips[] shopShortMeters = new Pips[NeonCityGame.UpgradeCount];
+        private readonly float[] shopShortShow = new float[NeonCityGame.UpgradeCount];
+        private readonly float[] shopShortFlashes = new float[NeonCityGame.UpgradeCount];
         private readonly int[] shopLevels = Filled(-1);
         private readonly int[] shopStates = Filled(-1);
-        private readonly int[] shopMissing = Filled(-1);
+        private readonly int[] shopMargins = Filled(int.MinValue);
+        private readonly int[] shopLooks = Filled(-1);
         private readonly float[] shopFlashes = new float[NeonCityGame.UpgradeCount];
         private readonly float[] shopOpacity = new float[NeonCityGame.UpgradeCount];
         private readonly float[] shopYaw = new float[NeonCityGame.UpgradeCount];
@@ -175,9 +208,17 @@ namespace NeonCity
             Label title = Text(panel, oxSemiBold, 22f, Yellow, 4.4f, "KIOSK · UPGRADES");
             Place(title, ShopPad, 24f);
 
+            // The cross is for the mouse. F and Escape do the same.
+            shopCloseBox = Track(new Plate { Border = WithAlpha(Ink, LightAlpha(0.5f)), BorderWidth = 1f });
+            Place(shopCloseBox, ShopPanelWidth - ShopPad - CloseSize, 23f, CloseSize, CloseSize);
+            panel.Add(shopCloseBox);
+            shopCloseCross = Track(new Cross());
+            Place(shopCloseCross, 0f, 0f, CloseSize, CloseSize);
+            shopCloseBox.Add(shopCloseCross);
+
             VisualElement purse = Box(panel);
             purse.style.position = Position.Absolute;
-            purse.style.right = ShopPad;
+            purse.style.right = ShopPad + CloseSize + 18f;
             purse.style.top = 21f;
             purse.style.flexDirection = FlexDirection.Row;
             purse.style.alignItems = Align.FlexEnd;
@@ -191,12 +232,13 @@ namespace NeonCity
             for (int i = 0; i < shopCards.Length; i++)
             {
                 // The card is a plate so that it can flash.
+                float cardLeft = ShopPad + i * (CardWidth + CardGap);
                 Plate card = Track(new Plate
                 {
                     Under = WithAlpha(Ink, LightAlpha(0.06f)), Border = PlateEdge, BorderWidth = 1f,
                     Chamfer = PlateChamfer, Corners = Plate.TopRight | Plate.BottomLeft
                 });
-                Place(card, ShopPad + i * (CardWidth + CardGap), CardsTop, CardWidth, CardHeight);
+                Place(card, cardLeft, CardsTop, CardWidth, CardHeight);
                 panel.Add(card);
                 shopCards[i] = card;
                 shopOpacity[i] = 1f;
@@ -217,48 +259,77 @@ namespace NeonCity
                 // cover each other, which only works while they are solid, and
                 // a card that is too dear is faded as a whole.
                 ItemIcon icon = Track(new ItemIcon { Model = IconModels.Get(i) });
-                Place(icon, ShopPad + i * (CardWidth + CardGap) + 10f, CardsTop + 38f, CardWidth - 20f, 148f);
+                Place(icon, cardLeft + 10f, CardsTop + IconTop, CardWidth - 20f, IconHeight);
                 panel.Add(icon);
                 shopIcons[i] = icon;
 
                 shopNames[i] = Text(card, oxSemiBold, 18f, Ink, 3.6f, UpgradeNames[i]);
-                Place(shopNames[i], 0f, 190f, CardWidth, float.NaN);
+                Place(shopNames[i], 0f, 183f, CardWidth, float.NaN);
                 shopNames[i].style.unityTextAlign = TextAnchor.UpperCenter;
                 Label blurb = Text(card, monoRegular, 10f, Muted, 1.1f, UpgradeBlurbs[i]);
-                Place(blurb, 0f, 216f, CardWidth, float.NaN);
+                Place(blurb, 0f, 209f, CardWidth, float.NaN);
                 blurb.style.unityTextAlign = TextAnchor.UpperCenter;
 
                 Pips pips = Track(new Pips
                 {
                     Lit = UpgradeColor(i), Unlit = WithAlpha(Ink, LightAlpha(0.16f))
                 });
-                Place(pips, 12f, 238f, CardWidth - 24f, 5f);
+                Place(pips, 12f, 230f, CardWidth - 24f, 5f);
                 card.Add(pips);
                 shopPips[i] = pips;
 
                 shopEffects[i] = Text(card, monoMedium, 12f, Ink, 0.6f, "");
-                Place(shopEffects[i], 0f, 253f, CardWidth, float.NaN);
+                Place(shopEffects[i], 0f, 244f, CardWidth, float.NaN);
                 shopEffects[i].style.unityTextAlign = TextAnchor.UpperCenter;
 
-                // The foot of the card: the price, and what stands in its way.
+                // The foot of the card. An item the credits cover has one
+                // tall button there, and a click on it buys. One they do not
+                // cover has only its price in the box, which is lower then.
                 float barWidth = CardWidth - 24f;
                 Plate bar = Track(new Plate
                 {
                     BorderWidth = 1f, Chamfer = 5f, Corners = Plate.TopLeft | Plate.BottomRight
                 });
-                Place(bar, 12f, 280f, barWidth, 32f);
+                Place(bar, 12f, FootTop, barWidth, FootHeight);
                 card.Add(bar);
                 shopBuyBars[i] = bar;
 
                 shopBuyLabels[i] = Text(bar, oxSemiBold, 14f, Yellow, 2.4f, "");
-                Place(shopBuyLabels[i], 0f, 8f, barWidth, float.NaN);
+                Place(shopBuyLabels[i], 0f, 12f, barWidth, float.NaN);
                 shopBuyLabels[i].style.unityTextAlign = TextAnchor.UpperCenter;
-                shopPriceLabels[i] = Text(bar, oxSemiBold, 14f, Muted, 1.2f, "");
-                Place(shopPriceLabels[i], 12f, 8f);
-                shopShortLabels[i] = Text(bar, monoRegular, 10f, Muted, 1.1f, "");
-                shopShortLabels[i].style.position = Position.Absolute;
-                shopShortLabels[i].style.right = 12f;
-                shopShortLabels[i].style.top = 11f;
+                shopLeaves[i] = Text(bar, monoRegular, 10f, Muted, 1.1f, "");
+                Place(shopLeaves[i], 0f, 35f, barWidth, float.NaN);
+                shopLeaves[i].style.unityTextAlign = TextAnchor.UpperCenter;
+
+                // Under a price the credits do not cover: how much is still
+                // missing, and how far along they are. Like the picture it
+                // lies on the panel, because it is the one thing about a
+                // faded card that must not fade.
+                Plate shortfall = Track(new Plate
+                {
+                    Fill = WithAlpha(Caution, LightAlpha(ShortFill)),
+                    Border = WithAlpha(Caution, LightAlpha(0.7f)), BorderWidth = 1f,
+                    Chamfer = 5f, Corners = Plate.BottomRight, Rail = Caution, RailWidth = 2f
+                });
+                Place(shortfall, cardLeft + 12f, CardsTop + FootTop + PriceHeight + 4f, barWidth, ShortHeight);
+                panel.Add(shortfall);
+                shopShorts[i] = shortfall;
+                shopShortFades[i] = new Fader(shortfall);
+                shopShortFades[i].Set(0f);
+
+                shopShortLabels[i] = Text(shortfall, monoMedium, 10f, Caution, 1.1f, "");
+                Place(shopShortLabels[i], 10f, 3f);
+                shopShortShares[i] = Text(shortfall, monoRegular, 10f, Caution, 1.1f, "");
+                shopShortShares[i].style.position = Position.Absolute;
+                shopShortShares[i].style.right = 8f;
+                shopShortShares[i].style.top = 3f;
+                Pips meter = Track(new Pips
+                {
+                    Lit = Caution, Unlit = WithAlpha(Caution, LightAlpha(0.32f))
+                });
+                Place(meter, 10f, 17f, barWidth - 18f, 4f);
+                shortfall.Add(meter);
+                shopShortMeters[i] = meter;
             }
 
             float foot = CardsTop + CardHeight;
@@ -338,6 +409,18 @@ namespace NeonCity
                 shopCredits.text = value.ToString(CultureInfo.InvariantCulture);
             }
 
+            // What the mouse is over lights up: the cross here, a price below.
+            int pointed = open ? game.ShopPointed : NeonCityGame.ShopNothing;
+            int closeLook = pointed == NeonCityGame.ShopClose ? 1 : 0;
+            if (closeLook != shopCloseLook)
+            {
+                shopCloseLook = closeLook;
+                bool hot = closeLook == 1;
+                shopCloseBox.SetBorder(hot ? Yellow : WithAlpha(Ink, LightAlpha(0.5f)));
+                shopCloseBox.SetFill(hot ? WithAlpha(Yellow, LightAlpha(0.14f)) : Color.clear);
+                shopCloseCross.SetColor(hot ? Yellow : Ink);
+            }
+
             float turn = 360f / Mathf.Max(config.ShopSpinTime, 0.1f) * deltaTime;
             for (int i = 0; i < shopCards.Length; i++)
             {
@@ -345,7 +428,10 @@ namespace NeonCity
                 int level = game.UpgradeLevel(upgrade);
                 int price = game.UpgradePrice(upgrade);
                 int state = price < 0 ? ShopSoldOut : credits >= price ? ShopAffordable : ShopTooDear;
-                int missing = state == ShopTooDear ? price - credits : 0;
+                // What is missing for it, or what buying it would leave.
+                int margin = state == ShopTooDear ? price - credits
+                    : state == ShopAffordable ? credits - price
+                    : 0;
                 Color hue = UpgradeColor(i);
 
                 if (level != shopLevels[i])
@@ -363,28 +449,60 @@ namespace NeonCity
                     shopStates[i] = -1;
                 }
 
-                if (state != shopStates[i] || missing != shopMissing[i])
+                bool dear = state == ShopTooDear;
+                if (state != shopStates[i] || margin != shopMargins[i])
                 {
-                    shopStates[i] = state;
-                    shopMissing[i] = missing;
-                    bool dear = state == ShopTooDear;
+                    shopMargins[i] = margin;
                     shopBuyLabels[i].text = state == ShopSoldOut ? ShopMaxed
-                        : dear ? ""
+                        : dear ? price + " CR"
                         : "BUY · " + price + " CR";
-                    shopPriceLabels[i].text = dear ? price + " CR" : "";
-                    shopShortLabels[i].text = dear ? missing + " SHORT" : "";
+                    shopLeaves[i].text = state == ShopAffordable ? "LEAVES " + margin + " CR" : "";
+                    if (dear)
+                    {
+                        // How far the credits have come towards the price.
+                        float share = price > 0 ? Mathf.Clamp01((float)credits / price) : 0f;
+                        shopShortLabels[i].text = margin + " CR TO GO";
+                        shopShortShares[i].text = Mathf.FloorToInt(share * 100f) + " %";
+                        shopShortMeters[i].Set(Mathf.FloorToInt(share * ShortSegments), ShortSegments);
+                    }
 
-                    shopBuyLabels[i].style.color = state == ShopSoldOut ? Cyan : Yellow;
+                    if (state != shopStates[i])
+                    {
+                        shopStates[i] = state;
+                        shopLooks[i] = -1;
+                        // The box is a button over the whole foot, or only as tall as a price.
+                        shopBuyBars[i].style.height = dear ? PriceHeight : FootHeight;
+                        shopBuyLabels[i].style.top = dear ? 7f : state == ShopAffordable ? 12f : 20f;
+                    }
+                }
+
+                int look = state * 2 + (pointed == i ? 1 : 0);
+                if (look != shopLooks[i])
+                {
+                    shopLooks[i] = look;
+                    bool hot = pointed == i;
+                    bool buyable = state == ShopAffordable;
+                    bool lit = hot && buyable;
+                    // Under the mouse a button lights up: more of its colour
+                    // inside, a heavier edge, and the writing goes white. The
+                    // writing cannot go dark instead, because everything
+                    // around it glows and the glow would lie over it.
+                    shopBuyLabels[i].style.color = state == ShopSoldOut ? Cyan
+                        : dear || lit ? Ink
+                        : Yellow;
+                    shopLeaves[i].style.color = lit ? Ink : Muted;
                     shopNames[i].style.color = dear ? Muted : Ink;
-                    shopCards[i].SetBorder(state == ShopAffordable ? WithAlpha(hue, LightAlpha(0.9f))
+                    shopCards[i].SetBorder(buyable ? WithAlpha(hue, LightAlpha(0.9f))
                         : state == ShopSoldOut ? WithAlpha(hue, LightAlpha(0.55f))
                         : PlateEdge);
-                    shopBuyBars[i].SetBorder(state == ShopAffordable ? Yellow
+                    shopBuyBars[i].SetBorder(buyable ? Yellow
                         : state == ShopSoldOut ? WithAlpha(Cyan, LightAlpha(0.6f))
-                        : WithAlpha(Muted, LightAlpha(0.45f)));
-                    shopBuyBars[i].SetFill(state == ShopAffordable
-                        ? WithAlpha(Yellow, LightAlpha(0.14f))
+                        : WithAlpha(Muted, LightAlpha(hot ? 0.95f : 0.45f)));
+                    shopBuyBars[i].SetBorderWidth(lit ? 2f : 1f);
+                    shopBuyBars[i].SetFill(buyable
+                        ? WithAlpha(Yellow, LightAlpha(lit ? ShopHotFill : 0.14f))
                         : Color.clear);
+                    shopShorts[i].SetBorder(WithAlpha(Caution, LightAlpha(hot ? 1f : 0.7f)));
                 }
 
                 float bought = game.LastPurchase == upgrade
@@ -408,6 +526,22 @@ namespace NeonCity
                 {
                     shopOpacity[i] = opacity;
                     shopCards[i].style.opacity = opacity;
+                }
+
+                // The strip that says what is missing is there while
+                // something is, and it answers a refusal by lighting up.
+                shopShortShow[i] = opened ? (dear ? 1f : 0f)
+                    : Mathf.MoveTowards(shopShortShow[i], dear ? 1f : 0f, deltaTime / ShortShowTime);
+                shopShortFades[i].Set(shopShortShow[i]);
+                if (!Mathf.Approximately(declined, shopShortFlashes[i]))
+                {
+                    shopShortFlashes[i] = declined;
+                    shopShorts[i].SetFill(
+                        WithAlpha(Caution, LightAlpha(Mathf.Lerp(ShortFill, ShortFlashFill, declined))));
+                    // The writing goes white with it, to stay ahead of what it is on.
+                    Color writing = Color.Lerp(Caution, Ink, declined);
+                    shopShortLabels[i].style.color = writing;
+                    shopShortShares[i].style.color = writing;
                 }
 
                 // The item turns while it can be bought. When it no longer
@@ -460,8 +594,35 @@ namespace NeonCity
                 shopNote.text = lacking > 0
                     ? lacking + " CR SHORT FOR THE " + UpgradeNames[decline]
                     : ShopFootPaused;
-                shopNote.style.color = lacking > 0 ? Amber : Muted;
+                shopNote.style.color = lacking > 0 ? Caution : Muted;
             }
+        }
+
+        /// <summary>
+        /// What a position on the screen is over in the shop: the number of
+        /// an upgrade on the foot of that upgrade's card, the cross, or
+        /// nothing. The game asks this for the mouse.
+        /// </summary>
+        private int ShopPointedAt(Vector2 screenPosition)
+        {
+            if (!shopShown || hudTexture == null) return NeonCityGame.ShopNothing;
+
+            // The texture covers the camera's view, and the panel starts at
+            // its top left corner. The screen starts at the bottom left.
+            Rect view = mainCamera.pixelRect;
+            if (view.width < 1f || view.height < 1f) return NeonCityGame.ShopNothing;
+            Vector2 point = new Vector2(
+                (screenPosition.x - view.x) / view.width * hudTexture.width,
+                (1f - (screenPosition.y - view.y) / view.height) * hudTexture.height) / panelScale;
+
+            for (int i = 0; i < shopBuyBars.Length; i++)
+            {
+                // The whole foot of a card answers, the strip under a price included.
+                Rect foot = shopBuyBars[i].worldBound;
+                foot.height = FootHeight;
+                if (foot.Contains(point)) return i;
+            }
+            return shopCloseBox.worldBound.Contains(point) ? NeonCityGame.ShopClose : NeonCityGame.ShopNothing;
         }
 
         /// <summary>An upgrade's value as the shop and the inventory write it.</summary>
@@ -525,6 +686,40 @@ namespace NeonCity
                     points[3] = new Vector2(x, origin.y + height);
                     Shapes.Fill(context, 4, i < lit ? Lit : Unlit, pixels);
                 }
+            }
+        }
+
+        /// <summary>The cross in the box that closes the shop.</summary>
+        private sealed class Cross : VisualElement
+        {
+            private Color color = Ink;
+
+            public Cross()
+            {
+                pickingMode = PickingMode.Ignore;
+                generateVisualContent += Draw;
+            }
+
+            public void SetColor(Color value)
+            {
+                if (value == color) return;
+                color = value;
+                MarkDirtyRepaint();
+            }
+
+            private void Draw(MeshGenerationContext context)
+            {
+                Rect box = layout;
+                if (box.width < 4f || box.height < 4f) return;
+
+                float pixels = Shapes.PixelsPerUnit(this);
+                Vector2 middle = box.size * 0.5f;
+                float arm = Mathf.Min(box.width, box.height) * 0.2f;
+                float width = Mathf.Max(1.5f, 1f / pixels);
+                IconBatch.Begin(pixels);
+                IconBatch.Line(middle - new Vector2(arm, arm), middle + new Vector2(arm, arm), width, color);
+                IconBatch.Line(middle + new Vector2(-arm, arm), middle + new Vector2(arm, -arm), width, color);
+                IconBatch.Flush(context);
             }
         }
 

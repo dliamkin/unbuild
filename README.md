@@ -29,8 +29,8 @@ The scene holds a single bootstrap object. The city, camera, post-processing and
 | Left click or E | Take the brick under the crosshair. Hold it down to keep taking |
 | E at a dumpster | Climb in to hide. E again climbs out |
 | Left click or E at a kiosk | Sell everything in the bag |
-| F at a kiosk | Open the kiosk's shop. F or Escape closes it |
-| 1 to 4 in the shop | Buy the upgrade with that number |
+| F at a kiosk | Open the kiosk's shop. F, Escape or a click on its cross closes it |
+| Click a price in the shop, or 1 to 4 | Buy that upgrade |
 | Tab | Inventory: the bag, what it is worth, your credits and your upgrades |
 | Hold Delete on the title screen | Wipe the saved game and start over |
 
@@ -70,9 +70,9 @@ Credits buy upgrades, at the same kiosks.
 
 ## Upgrades
 
-Look at an open kiosk and a prompt beside the crosshair says how many upgrades your credits cover. Press F and the kiosk's shop opens over the paused game. It has a card for each of the four upgrades: a picture of the item, its level, what the next level makes it, and the price. Press the number of a card to buy it, and F or Escape to leave.
+Look at an open kiosk and a prompt beside the crosshair says how many upgrades your credits cover. Press F and the kiosk's shop opens over the paused game. It has a card for each of the four upgrades: a picture of the item, its level, what the next level makes it, and the price. The mouse is a pointer while the shop is open. Click the price on a card to buy it, or press the card's number. F, Escape or the cross in the corner leaves, and the mouse looks around again.
 
-An item you can afford is lit and turns on its stand. One you cannot afford is dimmed and stands still, and its card says how many credits are missing.
+An item you can afford is lit and turns on its stand, and its button says what buying it would leave you. One you cannot afford is dimmed and stands still. An orange strip under its price says how many credits are still to go, with a meter of how far you have come.
 
 | Upgrade | Effect |
 | --- | --- |
