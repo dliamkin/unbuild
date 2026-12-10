@@ -144,6 +144,7 @@ namespace NeonCity
             CreateCitizens();
             CreateTool();
             CreateHunt();
+            CreateKiosks();
         }
 
         private void OnDestroy()
@@ -161,6 +162,7 @@ namespace NeonCity
             // busted: lights that stopped being submitted would go out.
             UpdatePatrolLights();
             UpdateDumpsters();
+            UpdateKiosks();
             UpdateTool();
         }
 
@@ -222,10 +224,12 @@ namespace NeonCity
             UpdateRayTarget();
 
             // E is the hand: it climbs into a dumpster under the crosshair and
-            // back out of one, and otherwise takes a brick like a click does.
+            // back out of one, and otherwise does what a click does: sell at a
+            // kiosk, or take a brick.
             bool use = keyboard != null && keyboard.eKey.wasPressedThisFrame;
             if (use && Hidden) ClimbOut();
             else if (use && targetDumpster >= 0) ClimbIn(targetDumpster);
+            else if ((clicked || use) && targetKiosk >= 0) SellBag();
             else if (clicked || use) TakeBrick();
 
             UpdateCitizens();
@@ -297,6 +301,7 @@ namespace NeonCity
         private void UpdateRayTarget()
         {
             targetDumpster = -1;
+            targetKiosk = -1;
             if (Climbing)
             {
                 // Nothing can be taken from inside a dumpster.
@@ -320,7 +325,15 @@ namespace NeonCity
             }
             int dumpster = FindDumpster(ray, Mathf.Min(config.TakeReach, brickDistance),
                                         out float dumpsterDistance);
-            if (dumpster >= 0)
+            // And a kiosk in front of either takes it from both.
+            int kiosk = FindKiosk(ray, dumpsterDistance, out float kioskDistance);
+            if (kiosk >= 0)
+            {
+                targetPart = null;
+                targetIndex = -1;
+                if (kioskDistance <= KioskReach) targetKiosk = kiosk;
+            }
+            else if (dumpster >= 0)
             {
                 // No reaching through it for the wall behind, either.
                 targetPart = null;
@@ -349,11 +362,18 @@ namespace NeonCity
         private void TakeBrick()
         {
             if (coolDown > 0f || targetPart == null) return;
+            if (BagFull)
+            {
+                // Nothing more fits. The HUD says so.
+                LastRefusalTime = Time.time;
+                return;
+            }
 
             // Removing a brick zeroes its size, so read everything first.
             BoxInstance brick = targetPart.Bricks[targetIndex];
             int colorIndex = (int)brick.MinAndColor.w;
             bricksByColor[Mathf.Clamp(colorIndex, 0, bricksByColor.Length - 1)]++;
+            StowBrick(colorIndex, brick.MinAndColor.y);
             NeonTakeEvent take = DescribeTake(brick, colorIndex);
             float suspicionBefore = suspicion;
 

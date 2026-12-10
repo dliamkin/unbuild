@@ -1570,6 +1570,7 @@ namespace NeonCity
                 lockMeter = 1f;
                 mode = NeonGameMode.Busted;
                 bustedTimer = 2.6f;
+                LoseBag();
                 return;
             }
 

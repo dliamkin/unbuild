@@ -55,6 +55,10 @@ namespace NeonCity
         private const float HintFullTime = 20f;
         private const float BustedDuration = 2.6f;    // the game's busted timer
         private const float AlarmEaseTime = 0.4f;
+        private const float BagPlateGap = 8f;
+        private const float BagPlateHeight = 90f;
+        private const float BagFlashTime = 0.35f;
+        private const float CreditsCountTime = 0.5f;
 
         // ---- Composite.
         private const float GlowGain = 0.7f;          // times config.HudGlow
@@ -98,9 +102,14 @@ namespace NeonCity
         private const string SubFound = "THEY SAW YOU CLIMB IN";
         private const string LabelTake = "TAKE";
         private const string LabelHide = "HIDE";
+        private const string LabelFull = "BAG FULL";
+        private const string LabelClosed = "CLOSED · PATROL ABOUT";
+        private const string LabelEmpty = "NOTHING TO SELL";
         private const string HintCalm = "WASD MOVE · SHIFT RUN · CLICK / E TAKE BRICK · TAB INVENTORY";
         private const string HintHunted = "CARS KEEP TO THE STREET · E AT A DUMPSTER TO HIDE";
         private const string HintHidden = "E CLIMB OUT · MOUSE LOOK";
+        private const string HintFull = "BAG FULL · SELL IT AT A KIOSK IN THE ALLEYS";
+        private const string BustedPlain = "SOMEBODY SAW. RESETTING SUSPICION…";
 
         // Every text that changes while playing comes from a table, so a
         // running game never builds strings.
@@ -116,7 +125,7 @@ namespace NeonCity
         // In the order of NeonHuntState, without None.
         private static readonly string[] HuntText =
             { HuntInbound, HuntTracking, HuntSpotted, HuntSearching };
-        private static readonly string[] HintText = { HintCalm, HintHunted, HintHidden };
+        private static readonly string[] HintText = { HintCalm, HintHunted, HintHidden, HintFull };
         private static readonly string[][] HuntScramble = ScrambleTable(HuntText);
 
         private NeonCityConfig config;
@@ -210,6 +219,23 @@ namespace NeonCity
         private int arrivalHead;
         private int arrivalCount;
 
+        private Plate bagPlate;
+        private Fader bagFade;
+        private Label bagValue;
+        private SegmentBar bagBar;
+        private Label creditsValue;
+        private Label creditsChip;
+        private Fader creditsChipFade;
+        private int shownBag = -1;
+        private int shownCapacity = -1;
+        private Color bagTint = Pink;
+        private float bagFlash = -1f;
+        private int shownCredits = -1;
+        private int creditsFrom;
+        private int creditsTo = -1;
+        private float creditsStart = -1000f;
+        private float shownSale = -1000f;
+
         private Plate pill;
         private Fader pillFade;
         private Dot pillDot;
@@ -244,6 +270,9 @@ namespace NeonCity
         private Label takeLabel;
         private Fader takeFade;
         private float crosshairGap = 9f;
+        private Color takeTint = Color.white;
+        private string sellLabel = "SELL";
+        private int sellWorth = -1;
 
         private Plate hintPlate;
         private Fader hintFade;
@@ -255,7 +284,11 @@ namespace NeonCity
         private VisualElement inventoryLayer;
         private Fader inventoryFade;
         private Label inventoryCount;
+        private Label inventoryRoom;
+        private Label inventoryCredits;
+        private Label inventoryWorth;
         private readonly Label[] colorCounts = new Label[6];
+        private readonly Label[] colorPrices = new Label[6];
         private readonly Plate[] colorSwatches = new Plate[6];
         private Label sectionLabel;
         private Label sectionValue;
@@ -266,6 +299,7 @@ namespace NeonCity
         private VisualElement bustedLayer;
         private Fader bustedFade;
         private GlitchTitle bustedTitle;
+        private Label bustedSub;
         private VisualElement bustedBar;
         private float bustedStart = -1000f;
         private float bustedShow;
@@ -695,6 +729,7 @@ namespace NeonCity
             playFade = new Fader(playLayer);
             BuildSuspicion();
             BuildBricks();
+            BuildBag();
             BuildTopCentre();
             BuildHint();
             BuildCrosshair();
@@ -786,6 +821,56 @@ namespace NeonCity
             integrityValue.style.position = Position.Absolute;
             integrityValue.style.right = 15f;
             integrityValue.style.top = 88f;
+        }
+
+        /// <summary>What is being carried and what has been banked, under the brick counter.</summary>
+        private void BuildBag()
+        {
+            bagPlate = Track(new Plate
+            {
+                Under = WithAlpha(PlateColor, DarkAlpha(0.55f)), Chamfer = PlateChamfer,
+                Border = PlateEdge, BorderWidth = 1f,
+                Corners = Plate.BottomLeft, Rail = Pink, RailWidth = 2f, RailOnRight = true
+            });
+            bagPlate.usageHints = UsageHints.DynamicTransform;
+            bagPlate.style.position = Position.Absolute;
+            bagPlate.style.right = Margin;
+            bagPlate.style.top = Margin + PlateHeight + BagPlateGap;
+            bagPlate.style.width = PlateWidth;
+            bagPlate.style.height = BagPlateHeight;
+            playLayer.Add(bagPlate);
+            bagFade = new Fader(bagPlate);
+
+            Label label = Text(bagPlate, monoMedium, 11f, Muted, 3.3f, "BAG");
+            Place(label, 16f, 11f);
+
+            bagValue = Text(bagPlate, oxMedium, 18f, Ink, 0.5f, "0 / 0");
+            bagValue.style.position = Position.Absolute;
+            bagValue.style.right = 15f;
+            bagValue.style.top = 7f;
+
+            bagBar = Track(new SegmentBar
+            {
+                SegmentWidth = 9f, SegmentHeight = 4f, Gap = 3f,
+                Lit = Pink, Unlit = WithAlpha(Ink, LightAlpha(0.16f))
+            });
+            Place(bagBar, 16f, 34f, 240f, 6f);
+            bagPlate.Add(bagBar);
+
+            Hairline(bagPlate, 16f, 49f, PlateWidth - 32f, WithAlpha(Ink, LightAlpha(0.16f)));
+
+            Label creditsLabel = Text(bagPlate, monoMedium, 11f, Muted, 3.3f, "CREDITS");
+            Place(creditsLabel, 16f, 62f);
+
+            creditsValue = Text(bagPlate, oxMedium, 18f, Yellow, 0.5f, "0");
+            creditsValue.style.position = Position.Absolute;
+            creditsValue.style.right = 15f;
+            creditsValue.style.top = 58f;
+
+            creditsChip = Text(bagPlate, monoMedium, 11f, Yellow, 1.1f, "+0");
+            Place(creditsChip, 112f, 62f);
+            creditsChipFade = new Fader(creditsChip);
+            creditsChipFade.Set(0f);
         }
 
         private void BuildTopCentre()
@@ -893,8 +978,8 @@ namespace NeonCity
             takeLabel.style.position = Position.Absolute;
             takeLabel.style.left = Length.Percent(50f);
             takeLabel.style.top = Length.Percent(50f);
-            takeLabel.style.width = 120f;
-            takeLabel.style.marginLeft = -60f;
+            takeLabel.style.width = 320f;
+            takeLabel.style.marginLeft = -160f;
             takeLabel.style.marginTop = 25f;
             takeLabel.style.unityTextAlign = TextAnchor.UpperCenter;
             takeFade = new Fader(takeLabel);
@@ -912,8 +997,8 @@ namespace NeonCity
 
             bustedTitle = new GlitchTitle(this, bustedLayer, Red, WithAlpha(Ink, 0.6f), "BUSTED");
 
-            Label sub = Text(bustedLayer, monoRegular, 12f, Ink, 1.8f, "SOMEBODY SAW. RESETTING SUSPICION…");
-            sub.style.marginTop = 26f;
+            bustedSub = Text(bustedLayer, monoRegular, 12f, Ink, 1.8f, BustedPlain);
+            bustedSub.style.marginTop = 26f;
 
             VisualElement track = Box(bustedLayer);
             track.style.marginTop = 18f;
@@ -932,7 +1017,7 @@ namespace NeonCity
         private void BuildInventory()
         {
             const float width = 560f;
-            const float height = 404f;
+            const float height = 418f;
             const float pad = 28f;
 
             inventoryLayer = Layer(root);
@@ -964,10 +1049,21 @@ namespace NeonCity
 
             Hairline(panel, pad, 60f, width - pad * 2f, WithAlpha(Ink, LightAlpha(0.25f)));
 
-            Label collected = Text(panel, monoMedium, 11f, Muted, 3.3f, "BRICKS COLLECTED");
-            Place(collected, pad, 78f);
+            Label carried = Text(panel, monoMedium, 11f, Muted, 3.3f, "IN THE BAG");
+            Place(carried, pad, 78f);
             inventoryCount = Text(panel, oxLight, 64f, Pink, 0f, "0000");
             Place(inventoryCount, pad - 3f, 94f);
+            inventoryRoom = Text(panel, oxMedium, 18f, Muted, 0.9f, "OF 0");
+            Place(inventoryRoom, pad + 166f, 130f);
+
+            Label banked = Text(panel, monoMedium, 11f, Muted, 3.3f, "CREDITS");
+            banked.style.position = Position.Absolute;
+            banked.style.right = pad;
+            banked.style.top = 78f;
+            inventoryCredits = Text(panel, oxLight, 64f, Yellow, 0f, "0");
+            inventoryCredits.style.position = Position.Absolute;
+            inventoryCredits.style.right = pad - 3f;
+            inventoryCredits.style.top = 94f;
 
             Label byColor = Text(panel, monoMedium, 11f, Muted, 3.3f, "BY COLOR");
             Place(byColor, pad, 174f);
@@ -989,16 +1085,27 @@ namespace NeonCity
 
                 colorCounts[i] = Text(panel, oxMedium, 22f, Ink, 0.5f, "0000");
                 Place(colorCounts[i], x + 56f, y);
+
+                // What a kiosk pays for one brick of this colour from street level.
+                colorPrices[i] = Text(panel, monoMedium, 10f, Muted, 0.5f, "× 0 CR");
+                Place(colorPrices[i], x + 118f, y + 8f);
             }
 
             Hairline(panel, pad, 304f, width - pad * 2f, WithAlpha(Ink, LightAlpha(0.25f)));
 
+            Label worthLabel = Text(panel, monoMedium, 11f, Muted, 3.3f, "A KIOSK PAYS");
+            Place(worthLabel, pad, 325f);
+            inventoryWorth = Text(panel, oxMedium, 18f, Yellow, 0.9f, "0 CR");
+            inventoryWorth.style.position = Position.Absolute;
+            inventoryWorth.style.right = pad;
+            inventoryWorth.style.top = 322f;
+
             sectionLabel = Text(panel, monoMedium, 11f, Muted, 3.3f, "LAST SECTION");
-            Place(sectionLabel, pad, 334f);
+            Place(sectionLabel, pad, 359f);
             sectionValue = Text(panel, oxMedium, 18f, Ink, 0.9f, "NONE YET");
             sectionValue.style.position = Position.Absolute;
             sectionValue.style.right = pad;
-            sectionValue.style.top = 331f;
+            sectionValue.style.top = 356f;
         }
 
         // ---- Per-frame update --------------------------------------------
@@ -1018,7 +1125,13 @@ namespace NeonCity
                     hintStart = now;
                 }
                 if (mode == NeonGameMode.Busted)
+                {
                     bustedStart = now;
+                    int lost = game.LastBustLoss;
+                    bustedSub.text = lost <= 0 ? BustedPlain
+                        : lost == 1 ? "THEY TOOK THE BAG · 1 BRICK LOST"
+                        : "THEY TOOK THE BAG · " + lost + " BRICKS LOST";
+                }
                 lastMode = mode;
             }
 
@@ -1075,6 +1188,7 @@ namespace NeonCity
             RefreshBoot(now);
             RefreshSuspicion(now, snap);
             RefreshBricks(now, snap);
+            RefreshBag(now, snap);
             RefreshPill(now, snap);
             RefreshHunt(now, deltaTime, snap);
             RefreshCrosshair(now, deltaTime, mode, snap);
@@ -1096,6 +1210,8 @@ namespace NeonCity
             pillFade.Set(centre);
             bricksFade.Set(right);
             bricksPlate.style.translate = new Translate(16f * (1f - right), 0f);
+            bagFade.Set(right);
+            bagPlate.style.translate = new Translate(16f * (1f - right), 0f);
             hintFade.Set(bottom * HintOpacity(now));
             crosshairFade.Set(centre);
 
@@ -1238,6 +1354,68 @@ namespace NeonCity
                 digit.Tick(now);
         }
 
+        private void RefreshBag(float now, bool snap)
+        {
+            // Like the counter above, the bag waits for bricks still on their way to the tool.
+            int capacity = game.BagCapacity;
+            int carried = Mathf.Clamp(game.BagCount - arrivalCount, 0, capacity);
+            if (carried != shownBag || capacity != shownCapacity)
+            {
+                shownBag = carried;
+                shownCapacity = capacity;
+                bool full = carried >= capacity;
+                bagValue.text = carried + " / " + capacity;
+                // Every segment is lit only when nothing more fits.
+                int segments = full ? 20 : Mathf.Min(19, Mathf.CeilToInt(20f * carried / capacity));
+                bagBar.SetCount(segments, now, !snap);
+
+                Color tint = full ? Amber : Pink;
+                if (tint != bagTint)
+                {
+                    bagTint = tint;
+                    bagBar.SetLit(tint);
+                    bagPlate.SetRail(tint);
+                    bagValue.style.color = full ? Amber : Ink;
+                }
+            }
+            bagBar.Tick(now);
+
+            // The plate flashes when the full bag refuses a brick, and on a sale.
+            float sale = game.LastSaleTime;
+            float refused = 1f - Mathf.Clamp01((now - game.LastRefusalTime) / BagFlashTime);
+            float sold = 1f - Mathf.Clamp01((now - sale) / BagFlashTime);
+            float flash = Mathf.Max(refused, sold);
+            if (!Mathf.Approximately(flash, bagFlash))
+            {
+                bagFlash = flash;
+                bagPlate.SetFill(WithAlpha(sold >= refused ? Yellow : Amber, LightAlpha(0.3f * flash)));
+            }
+
+            // Credits count up to their new value.
+            int credits = game.Credits;
+            if (credits != creditsTo)
+            {
+                creditsFrom = snap || creditsTo < 0 ? credits : shownCredits;
+                creditsTo = credits;
+                creditsStart = now;
+            }
+            float t = Mathf.Clamp01((now - creditsStart) / CreditsCountTime);
+            int value = Mathf.RoundToInt(Mathf.Lerp(creditsFrom, creditsTo, t * (2f - t)));
+            if (value != shownCredits)
+            {
+                shownCredits = value;
+                creditsValue.text = value.ToString();
+            }
+
+            // What the last sale brought fades out next to the label.
+            if (sale != shownSale)
+            {
+                shownSale = sale;
+                creditsChip.text = "+" + game.LastSaleCredits;
+            }
+            creditsChipFade.Set(1f - Mathf.Clamp01((now - sale - 2f * ChipHoldTime) / ChipFadeTime));
+        }
+
         private void RefreshPill(float now, bool snap)
         {
             int watchers = Mathf.Max(0, game.EyesOnPlayer);
@@ -1365,11 +1543,27 @@ namespace NeonCity
 
             bool canTake = aiming && game.TargetPart != null;
             bool canHide = aiming && game.AimingAtDumpster;
-            bool canAct = canTake || canHide;
-            if (canAct)
+            bool atKiosk = aiming && game.AimingAtKiosk;
+            bool full = canTake && game.BagFull;
+            bool canSell = atKiosk && game.KioskOpen && game.BagCount > 0;
+            // Whether a click would do anything. The label also says why not.
+            bool canAct = (canTake && !full) || canHide || canSell;
+            bool labelled = canTake || canHide || atKiosk;
+            if (labelled)
             {
-                string label = canHide ? LabelHide : LabelTake;
+                string label = canHide ? LabelHide
+                    : canSell ? SellLabel()
+                    : atKiosk ? (game.KioskOpen ? LabelEmpty : LabelClosed)
+                    : full ? LabelFull
+                    : LabelTake;
                 if (!ReferenceEquals(takeLabel.text, label)) takeLabel.text = label;
+
+                Color tint = canAct ? Color.white : Amber;
+                if (tint != takeTint)
+                {
+                    takeTint = tint;
+                    takeLabel.style.color = tint;
+                }
             }
             float sinceTake = now - game.LastTakeTime;
             float coolDown = Mathf.Max(config.TakeCooldown, 0.01f);
@@ -1389,7 +1583,19 @@ namespace NeonCity
             }
             crosshairGap = gap;
             crosshair.Set(gap, canAct ? Color.white : WithAlpha(Ink, LightAlpha(0.7f)));
-            takeFade.Set(canHide ? 1f : canTake ? (ready ? 1f : 0.45f) : 0f);
+            takeFade.Set(!labelled ? 0f : canTake && !full && !canHide && !ready ? 0.45f : 1f);
+        }
+
+        /// <summary>The prompt at a kiosk, with what the bag would fetch.</summary>
+        private string SellLabel()
+        {
+            int worth = game.BagWorth;
+            if (worth != sellWorth)
+            {
+                sellWorth = worth;
+                sellLabel = "SELL · " + worth + " CR";
+            }
+            return sellLabel;
         }
 
         private float HintOpacity(float now)
@@ -1399,7 +1605,7 @@ namespace NeonCity
 
         private void RefreshHint(float now, bool snap)
         {
-            int hint = game.Hidden ? 2 : game.Hunted ? 1 : 0;
+            int hint = game.Hidden ? 2 : game.Hunted ? 1 : game.BagFull ? 3 : 0;
             if (hint != shownHint || snap)
             {
                 shownHint = hint;
@@ -1459,13 +1665,17 @@ namespace NeonCity
 
         private void FillInventory()
         {
-            inventoryCount.text = game.BricksTaken.ToString("D4");
+            inventoryCount.text = game.BagCount.ToString("D4");
+            inventoryRoom.text = "OF " + game.BagCapacity;
+            inventoryCredits.text = game.Credits.ToString();
+            inventoryWorth.text = game.BagWorth + " CR";
 
             Vector4[] palette = world.Palette;
-            IReadOnlyList<int> byColor = game.BricksByColor;
+            IReadOnlyList<int> byColor = game.BagByColor;
             for (int i = 0; i < colorCounts.Length; i++)
             {
                 colorCounts[i].text = (i < byColor.Count ? byColor[i] : 0).ToString("D4");
+                colorPrices[i].text = "× " + game.BrickValue(i, 0f) + " CR";
                 if (palette == null || i >= palette.Length) continue;
 
                 // The palette is linear; the panel wants display colours.

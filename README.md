@@ -28,7 +28,8 @@ The scene holds a single bootstrap object. The city, camera, post-processing and
 | Shift | Run |
 | Left click or E | Take the brick under the crosshair |
 | E at a dumpster | Climb in to hide. E again climbs out |
-| Tab | Inventory |
+| Left click or E at a kiosk | Sell everything in the bag |
+| Tab | Inventory: the bag, what it is worth, and your credits |
 
 ## How it plays
 
@@ -45,6 +46,24 @@ Three settings on `Assets/NeonCity/NeonCityConfig.asset` shape the chase:
 | Officer Speed | How fast an officer runs, as a multiple of your run speed. 1.1 by default. |
 | Trail Memory | Seconds the patrol can still follow your trail after losing sight of you. 8 by default. |
 | Dumpsters | Turn the hiding places off. |
+
+## The bag and the kiosks
+
+Every brick you take goes into a bag, and the bag is small. Once it is full the tool takes nothing more until you have sold what you carry.
+
+Kiosks buy bricks. They stand deep in the alleys, far fewer of them than dumpsters, and their orange light shows from the end of the alley. One is always in the block you start beside. Walk up to the hatch and click, and the whole bag turns into credits. Rarer colours pay more, and the inventory lists the price of each.
+
+Only what you have sold is safe. A bust costs you the bag, but never your credits. The vendors also pull their shutters down while a patrol is out, so a full bag has to survive the hunt before it can be sold.
+
+Credits have nothing to buy yet. Upgrades come next.
+
+| Setting | Effect |
+| --- | --- |
+| Bag Capacity | Bricks the bag holds. 24 by default. |
+| Brick Values | Credits paid for a brick of each palette colour, the most common colour first. |
+| Height Band | Bricks from higher up pay more: every full band of this many metres adds a brick's value once more. 10 by default, 0 turns it off. |
+| Bust Takes Bag | Turn off to keep the bag after a bust. |
+| Kiosk Spacing | One kiosk stands in every square of this many blocks a side. 3 by default. Read when the city is built, so change it before pressing Play. |
 
 ## Tuning the look
 
