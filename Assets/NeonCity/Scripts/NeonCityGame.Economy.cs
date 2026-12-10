@@ -54,7 +54,6 @@ namespace NeonCity
         // ---- Read-only state for the HUD ---------------------------------
 
         public int BagCount => bagCount;
-        public int BagCapacity => Mathf.Max(1, config.BagCapacity);
         public bool BagFull => bagCount >= BagCapacity;
 
         /// <summary>Credits a kiosk would pay for the bag as it is.</summary>

@@ -102,6 +102,8 @@ namespace NeonCity
         private bool hunted;
         private bool spotted;
         private int activeWatcherCount;
+        private bool scanning;
+        private bool refusalShown;
 
         private readonly List<Citizen> citizens = new List<Citizen>();
         private readonly System.Random random = new System.Random(50);
@@ -230,14 +232,30 @@ namespace NeonCity
             RecordTrail();
             UpdateRayTarget();
 
+            UpdateShop(keyboard);
+
             // E is the hand: it climbs into a dumpster under the crosshair and
             // back out of one, and otherwise does what a click does: sell at a
             // kiosk, or take a brick.
             bool use = keyboard != null && keyboard.eKey.wasPressedThisFrame;
+            bool pressed = clicked || use;
+            bool down = (mouse != null && mouse.leftButton.isPressed) ||
+                        (keyboard != null && keyboard.eKey.isPressed);
+            if (pressed) refusalShown = false;
+            if (!down) scanning = false;
+
             if (use && Hidden) ClimbOut();
             else if (use && targetDumpster >= 0) ClimbIn(targetDumpster);
-            else if ((clicked || use) && targetKiosk >= 0) SellBag();
-            else if (clicked || use) TakeBrick();
+            else if (pressed && targetKiosk >= 0) SellBag();
+            else if (pressed)
+            {
+                // Held down, the tool goes on taking as fast as it can. Only a
+                // press that went for a brick starts that: one that sold or
+                // climbed does not.
+                scanning = true;
+                TakeBrick();
+            }
+            else if (scanning) TakeBrick();
 
             UpdateCitizens();
             UpdatePatrols();
@@ -326,7 +344,7 @@ namespace NeonCity
             }
 
             Ray ray = cameraComponent.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-            world.TryGetTarget(ray, config.TakeReach, out targetPart, out targetIndex);
+            world.TryGetTarget(ray, TakeReach, out targetPart, out targetIndex);
 
             // A dumpster in front of the brick takes the crosshair instead.
             float brickDistance = float.PositiveInfinity;
@@ -337,7 +355,7 @@ namespace NeonCity
                 if (new Bounds(min + size * 0.5f, size).IntersectRay(ray, out float hit))
                     brickDistance = Mathf.Max(hit, 0f);
             }
-            int dumpster = FindDumpster(ray, Mathf.Min(config.TakeReach, brickDistance),
+            int dumpster = FindDumpster(ray, Mathf.Min(TakeReach, brickDistance),
                                         out float dumpsterDistance);
             // And a kiosk in front of either takes it from both.
             int kiosk = FindKiosk(ray, dumpsterDistance, out float kioskDistance);
@@ -378,8 +396,9 @@ namespace NeonCity
             if (coolDown > 0f || targetPart == null) return;
             if (BagFull)
             {
-                // Nothing more fits. The HUD says so.
-                LastRefusalTime = Time.time;
+                // Nothing more fits. The HUD says so, once for every press.
+                if (!refusalShown) LastRefusalTime = Time.time;
+                refusalShown = true;
                 return;
             }
 
@@ -396,7 +415,7 @@ namespace NeonCity
             targetPart = null;
             targetIndex = -1;
             bricksTaken++;
-            coolDown = config.TakeCooldown;
+            coolDown = TakeCooldown;
             recoil = 1f;
             LastTakeTime = Time.time;
             NoteToolTake(colorIndex);
@@ -404,7 +423,7 @@ namespace NeonCity
             int witnesses = CountWitnesses();
             suspicion = Mathf.Min(100f, suspicion + (witnesses > 0
                 ? 10f + 8f * Mathf.Min(witnesses, 2)
-                : 2f));
+                : TakeSuspicion));
 
             if (suspicion >= 100f && !hunted)
                 BeginHunt();
@@ -1057,8 +1076,8 @@ namespace NeonCity
 
             // Ready: the cells drain on a take and refill, back to front, over
             // the cooldown. A short swell marks the moment the tool can fire.
-            float ready = 1f - Mathf.Clamp01(coolDown / Mathf.Max(config.TakeCooldown, 0.01f));
-            float sinceReady = sinceTake - config.TakeCooldown;
+            float ready = 1f - Mathf.Clamp01(coolDown / TakeCooldown);
+            float sinceReady = sinceTake - TakeCooldown;
             float readySwell = sinceReady > 0f ? Mathf.Exp(-sinceReady / 0.12f) : 0f;
 
             // Arrival: as each brick pours in, a band runs down the conduit and
@@ -1071,7 +1090,7 @@ namespace NeonCity
             if (config.TakeEffect)
             {
                 float timeScale = NeonCityDematerializer.NominalDuration /
-                                  Mathf.Max(config.TakeEffectDuration, 0.05f);
+                                  Mathf.Max(TakeEffectDuration, 0.05f);
                 for (int i = 0; i < recentTakeTimes.Length; i++)
                 {
                     float age = (now - recentTakeTimes[i]) * timeScale;

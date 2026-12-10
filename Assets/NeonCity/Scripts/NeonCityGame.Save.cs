@@ -13,7 +13,8 @@ namespace NeonCity
     // begins at the same corner.
     public sealed partial class NeonCityGame
     {
-        private const int SaveVersion = 1;
+        // 2 added the upgrades. A file of version 1 loads without any.
+        private const int SaveVersion = 2;
         private const string SaveFileName = "save.json";
         private const string BrokenFileName = "save.broken.json";
 
@@ -32,6 +33,9 @@ namespace NeonCity
             public int[] taken;
             public float suspicion;
             public bool hunted;
+
+            /// <summary>How often each upgrade was bought, in the order of NeonUpgrade.</summary>
+            public int[] upgrades;
             public List<SavedPart> parts;
         }
 
@@ -72,7 +76,17 @@ namespace NeonCity
         // ---- Read-only state for the HUD ---------------------------------
 
         /// <summary>There is something to lose by starting over.</summary>
-        public bool HasProgress => bricksTaken > 0 || credits > 0 || bagCount > 0;
+        public bool HasProgress => bricksTaken > 0 || credits > 0 || bagCount > 0 || HasUpgrades;
+
+        private bool HasUpgrades
+        {
+            get
+            {
+                foreach (int level in upgradeLevels)
+                    if (level > 0) return true;
+                return false;
+            }
+        }
 
         /// <summary>Progress is being written to disk, and the last write went through.</summary>
         public bool Saving => config.SaveProgress && !saveBlocked && !saveFailed;
@@ -128,6 +142,11 @@ namespace NeonCity
             bagWorth = bagCount > 0 ? Mathf.Max(0, data.bagWorth) : 0;
             suspicion = Mathf.Clamp(data.suspicion, 0f, 100f);
             resumeHunt = data.hunted;
+            for (int i = 0; i < UpgradeCount; i++)
+            {
+                int level = data.upgrades != null && i < data.upgrades.Length ? data.upgrades[i] : 0;
+                upgradeLevels[i] = Mathf.Clamp(level, 0, UpgradeMaxLevel((NeonUpgrade)i));
+            }
 
             if (data.city != world.Fingerprint)
             {
@@ -211,6 +230,7 @@ namespace NeonCity
                 taken = (int[])bricksByColor.Clone(),
                 suspicion = busted ? 0f : suspicion,
                 hunted = hunted && !busted,
+                upgrades = (int[])upgradeLevels.Clone(),
                 parts = new List<SavedPart>()
             };
 
@@ -300,6 +320,7 @@ namespace NeonCity
             resumeHunt = false;
             bricksTaken = 0;
             Array.Clear(bricksByColor, 0, bricksByColor.Length);
+            Array.Clear(upgradeLevels, 0, upgradeLevels.Length);
             targetPart = null;
             targetIndex = -1;
             lastTakenPart = null;

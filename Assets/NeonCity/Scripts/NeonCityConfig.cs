@@ -86,11 +86,40 @@ namespace NeonCity
         [Tooltip("One kiosk stands in every square of this many blocks a side.")]
         [Range(1, 5)] public int KioskSpacing = 3;
 
+        [Header("Upgrades")]
+        [Tooltip("Bag sizes a kiosk sells, smallest first, and what each costs. Bag Capacity is what the game starts with.")]
+        public NeonUpgradeStep[] BagUpgrades =
+        {
+            new NeonUpgradeStep(32f, 60), new NeonUpgradeStep(48f, 150), new NeonUpgradeStep(64f, 320),
+            new NeonUpgradeStep(96f, 700), new NeonUpgradeStep(128f, 1500), new NeonUpgradeStep(192f, 3200),
+            new NeonUpgradeStep(256f, 7000)
+        };
+        [Tooltip("Seconds between takes after each scanner upgrade. Take Cooldown is what the game starts with.")]
+        public NeonUpgradeStep[] ScannerUpgrades =
+        {
+            new NeonUpgradeStep(0.19f, 80), new NeonUpgradeStep(0.16f, 220), new NeonUpgradeStep(0.13f, 600),
+            new NeonUpgradeStep(0.11f, 1600), new NeonUpgradeStep(0.09f, 4200)
+        };
+        [Tooltip("Reach in metres after each upgrade. Take Reach is what the game starts with.")]
+        public NeonUpgradeStep[] ReachUpgrades =
+        {
+            new NeonUpgradeStep(6.5f, 100), new NeonUpgradeStep(7.5f, 280), new NeonUpgradeStep(8.5f, 750),
+            new NeonUpgradeStep(10f, 2000), new NeonUpgradeStep(12f, 5000)
+        };
+        [Tooltip("Suspicion an unseen take raises after each silencer upgrade. Take Suspicion is what the game starts with.")]
+        public NeonUpgradeStep[] SilencerUpgrades =
+        {
+            new NeonUpgradeStep(1.6f, 120), new NeonUpgradeStep(1.3f, 320), new NeonUpgradeStep(1f, 850),
+            new NeonUpgradeStep(0.8f, 2200), new NeonUpgradeStep(0.6f, 5500)
+        };
+
         [Header("Saving")]
         [Tooltip("Keep credits, the bag and every taken brick from one session to the next. Off, a session starts from nothing and leaves the saved game alone.")]
         public bool SaveProgress = true;
 
         [Header("Patrol")]
+        [Tooltip("Suspicion a take raises when nobody sees it.")]
+        [Range(0f, 10f)] public float TakeSuspicion = 2f;
         [Tooltip("How fast officers run, as a multiple of the player's run speed.")]
         [Range(0.8f, 1.5f)] public float OfficerSpeed = 1.1f;
         [Tooltip("Seconds the patrol can still follow your trail after losing sight of you.")]
@@ -106,6 +135,20 @@ namespace NeonCity
         [Tooltip("Size of the HUD. 1 fits a 1080p screen and follows the screen height.")]
         [Range(0.75f, 1.5f)] public float HudScale = 1f;
         public PaletteMode Palette = PaletteMode.Spectrum;
+    }
+
+    /// <summary>One level of an upgrade: what it gives and what it costs.</summary>
+    [System.Serializable]
+    public struct NeonUpgradeStep
+    {
+        public float Value;
+        public int Price;
+
+        public NeonUpgradeStep(float value, int price)
+        {
+            Value = value;
+            Price = price;
+        }
     }
 
     public enum PaletteMode
