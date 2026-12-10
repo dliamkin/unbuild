@@ -134,6 +134,8 @@ namespace NeonCity
         [Range(0f, 3f)] public float HudGlow = 1f;
         [Tooltip("Size of the HUD. 1 fits a 1080p screen and follows the screen height.")]
         [Range(0.75f, 1.5f)] public float HudScale = 1f;
+        [Tooltip("Seconds an item you can afford takes to turn once in a kiosk's shop.")]
+        [Range(0.5f, 6f)] public float ShopSpinTime = 1.6f;
         public PaletteMode Palette = PaletteMode.Spectrum;
     }
 
