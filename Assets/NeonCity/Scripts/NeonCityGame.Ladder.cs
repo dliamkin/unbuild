@@ -191,9 +191,11 @@ namespace NeonCity
             ladderOutward = ladderSpotOutward;
             ladderSpot = false;
 
-            // The view is carried over to the ladder from where it is.
+            // The view is carried over to the ladder from where it is, which
+            // may be in the air.
             ladderFrom = cameraComponent.transform.position;
             ladderBlend = 0f;
+            Land();
             playerPosition = new Vector3(ladderSpotFoot.x, 0f, ladderSpotFoot.y);
 
             if (ladderRoot == null) CreateLadderModel();

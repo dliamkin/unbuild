@@ -64,6 +64,7 @@ namespace NeonCity
 
         private const float CitizenLoopSide = 48f;
         private const float MaxPitch = 83.07f; // 1.45 rad
+        private const float StepBob = 0.035f;  // metres the view rocks by with every step
 
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly int FillId = Shader.PropertyToID("_Fill");
@@ -328,20 +329,122 @@ namespace NeonCity
             Vector3 movement = heading * new Vector3(input.x, 0f, input.y) *
                                (speed * Time.deltaTime);
 
-            // Axis-separated so the player slides along walls.
+            // Axis-separated so the player slides along walls. In the air,
+            // whatever hangs lower than the view is a wall as well.
             Vector3 next = playerPosition + movement;
             next.x = Mathf.Clamp(next.x, -303f, 303f);
             next.z = Mathf.Clamp(next.z, -303f, 303f);
-            if (!world.IsBlocked(new Vector3(next.x, 0f, playerPosition.z)))
+            Vector3 alongX = new Vector3(next.x, 0f, playerPosition.z);
+            if (!world.IsBlocked(alongX) && !HeadBlocked(alongX))
                 playerPosition.x = next.x;
-            if (!world.IsBlocked(new Vector3(playerPosition.x, 0f, next.z)))
+            Vector3 alongZ = new Vector3(playerPosition.x, 0f, next.z);
+            if (!world.IsBlocked(alongZ) && !HeadBlocked(alongZ))
                 playerPosition.z = next.z;
 
-            if (movement.sqrMagnitude > 0f)
+            // No steps in the air.
+            if (movement.sqrMagnitude > 0f && !airborne)
                 bob += speed * Time.deltaTime * 1.7f;
-            float eyeHeight = config.EyeHeight + Mathf.Sin(bob) * 0.035f;
+            float eyeHeight = config.EyeHeight + Mathf.Sin(bob) * StepBob + UpdateJump(keyboard);
             cameraComponent.transform.position =
                 new Vector3(playerPosition.x, eyeHeight, playerPosition.z);
+        }
+
+        // ---- Jumping -----------------------------------------------------
+        // Space. The view goes up and comes down again. Where the player
+        // stands stays on the ground, and so does everything that goes by
+        // it: what blocks the way, what the patrol sees and whom it catches.
+        // The tool reaches from the view, so a jump gets at a brick a little
+        // higher up. The awning of a kiosk is the one thing to bump into.
+
+        private const float JumpGravity = 22f;          // metres a second, every second
+        private const float JumpBuffer = 0.12f;         // a press this long before landing still counts
+        private const float LandGive = 0.37f;           // of the landing's speed goes into the knees,
+        private const float LandQuick = 18f;            // which come back up this fast, without rocking
+
+        private bool airborne;
+        private float jumpHeight;       // of the view above where it stands
+        private float jumpSpeed;
+        private float jumpWanted;       // seconds a press of Space is still good for
+        private float landDip;          // the knees after a landing, in metres
+        private float landDipSpeed;
+
+        /// <summary>
+        /// Space, the way up and the way down. Gives how far the view is from
+        /// its usual height.
+        /// </summary>
+        private float UpdateJump(Keyboard keyboard)
+        {
+            float deltaTime = Time.deltaTime;
+            // Not out of a dumpster, nor on the way in or out of one.
+            bool able = config.JumpHeight > 0f && !Climbing;
+            if (able && keyboard != null && keyboard.spaceKey.wasPressedThisFrame)
+                jumpWanted = JumpBuffer;
+            else
+                jumpWanted = able ? Mathf.Max(0f, jumpWanted - deltaTime) : 0f;
+
+            if (!airborne && jumpWanted > 0f)
+            {
+                airborne = true;
+                jumpWanted = 0f;
+                // As fast as it takes to come to rest at the height asked for,
+                // or under whatever hangs over the place.
+                float rise = Mathf.Min(config.JumpHeight, Headroom(playerPosition));
+                jumpSpeed = Mathf.Sqrt(2f * JumpGravity * rise);
+            }
+
+            if (airborne)
+            {
+                jumpHeight += (jumpSpeed - 0.5f * JumpGravity * deltaTime) * deltaTime;
+                jumpSpeed -= JumpGravity * deltaTime;
+
+                float headroom = Headroom(playerPosition);
+                if (jumpHeight > headroom)
+                {
+                    // A bumped head: from here it only goes down.
+                    jumpHeight = headroom;
+                    jumpSpeed = Mathf.Min(jumpSpeed, 0f);
+                }
+                if (jumpHeight <= 0f)
+                {
+                    landDipSpeed += jumpSpeed * LandGive;
+                    airborne = false;
+                    jumpHeight = 0f;
+                    jumpSpeed = 0f;
+                }
+            }
+
+            // The knees give on a landing and come back up, the same at any
+            // frame rate.
+            float settle = Mathf.Exp(-LandQuick * deltaTime);
+            float pull = (landDipSpeed + LandQuick * landDip) * deltaTime;
+            landDip = (landDip + pull) * settle;
+            landDipSpeed = (landDipSpeed - LandQuick * pull) * settle;
+            if (Mathf.Abs(landDip) < 0.0002f && Mathf.Abs(landDipSpeed) < 0.002f)
+            {
+                landDip = 0f;
+                landDipSpeed = 0f;
+            }
+            return jumpHeight + landDip;
+        }
+
+        /// <summary>In the air, a place where something hangs lower than the view is.</summary>
+        private bool HeadBlocked(Vector3 position)
+        {
+            return airborne && jumpHeight > Headroom(position);
+        }
+
+        /// <summary>
+        /// On the ground at once, standing straight. For whatever takes the
+        /// view over from where it is: the ladder, a dumpster, a reset.
+        /// </summary>
+        private void Land()
+        {
+            airborne = false;
+            jumpHeight = 0f;
+            jumpSpeed = 0f;
+            jumpWanted = 0f;
+            landDip = 0f;
+            landDipSpeed = 0f;
         }
 
         private void UpdateRayTarget()
@@ -899,6 +1002,7 @@ namespace NeonCity
             ClearPatrols();
             LeaveHideout();
             LeaveLadder();
+            Land();
             ResetTrail();
 
             playerPosition = new Vector3(5f, 0f, 30f);
@@ -950,6 +1054,7 @@ namespace NeonCity
         private float toolSpin;
         private Vector2 toolLag;
         private Vector2 toolLagVelocity;
+        private float toolLift;
         private float toolSeenYaw;
         private float toolSeenPitch;
 
@@ -1192,10 +1297,15 @@ namespace NeonCity
             toolLag = Vector2.SmoothDamp(toolLag, lagTarget, ref toolLagVelocity, 0.08f,
                                          Mathf.Infinity, Mathf.Max(deltaTime, 1e-4f));
 
+            // A jump leaves the tool a little behind on the way up, and the
+            // tool comes down harder than the view does.
+            float lift = Mathf.Clamp(-0.003f * jumpSpeed, -0.02f, 0.02f) + 0.5f * landDip;
+            toolLift = Mathf.Lerp(toolLift, lift, 1f - Mathf.Exp(-deltaTime / 0.05f));
+
             float tug = recoil * recoil;
             toolRoot.localPosition = new Vector3(
                 Mathf.Sin(bob * 0.5f) * 0.008f,
-                Mathf.Abs(Mathf.Cos(bob * 0.5f)) * 0.008f - 0.004f * tug,
+                Mathf.Abs(Mathf.Cos(bob * 0.5f)) * 0.008f - 0.004f * tug + toolLift,
                 0.028f * tug - 0.012f * intake);
             toolRoot.localRotation = Quaternion.Euler(toolLag.x - 0.6f * tug,
                                                       ToolYaw + toolLag.y, 0f);

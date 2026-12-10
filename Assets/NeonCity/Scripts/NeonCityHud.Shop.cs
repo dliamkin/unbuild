@@ -5,13 +5,15 @@ using UnityEngine.UIElements;
 
 namespace NeonCity
 {
-    // The kiosk on the HUD. A prompt beside the crosshair says that F opens
-    // the shop. The shop is a panel over the paused game with one card for
-    // each upgrade: a picture of the item, what the next level makes it, and
-    // the price. The picture is a small model made of boxes and prisms, drawn
-    // here as filled faces and lines. It turns while the credits cover the
-    // price and stands still when they do not, and then a strip under the
-    // price says how much is still missing.
+    // The kiosk on the HUD. A prompt beside the crosshair names the two keys
+    // that do something there: E sells the bag, with what it holds and what
+    // that fetches, and F opens the shop. The shop is a panel over the
+    // paused game with one card for each upgrade: a picture of the item,
+    // what the next level makes it, and the price. The picture is a small
+    // model made of boxes and prisms, drawn here as filled faces and lines.
+    // It turns while the credits cover the price and stands still when they
+    // do not, and then a strip under the price says how much is still
+    // missing.
     //
     // The mouse is free while the shop is open. The panel itself never hears
     // from it: the game reads the mouse and asks ShopPointedAt what is there.
@@ -51,6 +53,14 @@ namespace NeonCity
         private const float ShopPanelHeight = CardsTop + CardHeight + 58f;
         private const float ShopRoom = 16f;             // kept free around the panel
         private const float PromptOpenTime = 0.12f;
+        private const float PromptRow = 46f;            // a key of the prompt with its two lines
+        private const float PromptLeft = 84f;           // from the crosshair to the prompt
+        private const float PromptWidth = 240f;
+        private const float SoldNoteTime = 1.6f;        // the prompt says this long what a sale brought
+        private const float SoldFlashTime = 0.35f;      // and its key stays lit this long
+        private const int SellNothing = 0;
+        private const int SellReady = 1;
+        private const int SellDone = 2;
         private const float ShopFlashTime = 0.5f;
         private const float ShopPopTime = 0.35f;
         private const float ShopShortTime = 2f;
@@ -72,8 +82,17 @@ namespace NeonCity
         private Plate kioskPrompt;
         private Fader kioskPromptFade;
         private float kioskPromptShow;
+        private float kioskPromptTop = -PromptRow;
+        private Plate kioskSellKey;
+        private Label kioskSellLetter;
+        private Label kioskSellTitle;
+        private Label kioskSellLine;
         private Label kioskPromptLine;
         private int shownAffordable = -2;
+        private int shownSellLook = -1;
+        private int shownSellCount = -1;
+        private int shownSellWorth = -1;
+        private float shownSellFlash = -1f;
 
         // The shop.
         private VisualElement shopLayer;
@@ -150,7 +169,10 @@ namespace NeonCity
 
         // ---- Building ----------------------------------------------------
 
-        /// <summary>Beside the crosshair at an open kiosk: the key that opens its shop.</summary>
+        /// <summary>
+        /// Beside the crosshair at an open kiosk: the two keys that do
+        /// something there, one above the other.
+        /// </summary>
         private void BuildKioskPrompt()
         {
             VisualElement centre = Layer(playLayer);
@@ -163,28 +185,43 @@ namespace NeonCity
             kioskPrompt.style.position = Position.Absolute;
             kioskPrompt.style.left = Length.Percent(50f);
             kioskPrompt.style.top = Length.Percent(50f);
-            kioskPrompt.style.marginLeft = 84f;
-            kioskPrompt.style.marginTop = -24f;
-            kioskPrompt.style.width = 240f;
-            kioskPrompt.style.height = 48f;
+            kioskPrompt.style.marginLeft = PromptLeft;
+            kioskPrompt.style.marginTop = kioskPromptTop;
+            kioskPrompt.style.width = PromptWidth;
+            kioskPrompt.style.height = PromptRow * 2f;
             centre.Add(kioskPrompt);
             kioskPromptFade = new Fader(kioskPrompt);
             kioskPromptFade.Set(0f);
 
+            // The hand comes first: it is what the bricks were carried here for.
+            kioskSellKey = PromptKey(kioskPrompt, 0f, "E", out kioskSellLetter);
+            kioskSellTitle = Text(kioskPrompt, monoMedium, 11f, Ink, 3.3f, "SELL");
+            Place(kioskSellTitle, 50f, 8f);
+            kioskSellLine = Text(kioskPrompt, monoRegular, 10f, Muted, 1.1f, LabelEmpty);
+            Place(kioskSellLine, 50f, 26f);
+
+            Hairline(kioskPrompt, 14f, PromptRow, PromptWidth - 28f, WithAlpha(Ink, LightAlpha(0.16f)));
+
+            PromptKey(kioskPrompt, PromptRow, "F", out _);
+            Label title = Text(kioskPrompt, monoMedium, 11f, Ink, 3.3f, "UPGRADES");
+            Place(title, 50f, PromptRow + 8f);
+            kioskPromptLine = Text(kioskPrompt, monoRegular, 10f, Muted, 1.1f, AffordText[0]);
+            Place(kioskPromptLine, 50f, PromptRow + 26f);
+        }
+
+        /// <summary>The box with a key's letter in it, at the head of a row of the prompt.</summary>
+        private Plate PromptKey(VisualElement prompt, float top, string name, out Label letter)
+        {
             Plate key = Track(new Plate
             {
                 Fill = WithAlpha(Yellow, LightAlpha(0.14f)), Border = Yellow, BorderWidth = 1f
             });
-            Place(key, 14f, 12f, 24f, 24f);
-            kioskPrompt.Add(key);
-            Label letter = Text(key, oxSemiBold, 14f, Yellow, 0f, "F");
+            Place(key, 14f, top + 11f, 24f, 24f);
+            prompt.Add(key);
+            letter = Text(key, oxSemiBold, 14f, Yellow, 0f, name);
             Place(letter, 0f, 3f, 24f, float.NaN);
             letter.style.unityTextAlign = TextAnchor.UpperCenter;
-
-            Label title = Text(kioskPrompt, monoMedium, 11f, Ink, 3.3f, "UPGRADES");
-            Place(title, 50f, 9f);
-            kioskPromptLine = Text(kioskPrompt, monoRegular, 10f, Muted, 1.1f, AffordText[0]);
-            Place(kioskPromptLine, 50f, 27f);
+            return key;
         }
 
         /// <summary>The shop: a card for every upgrade, with its picture.</summary>
@@ -363,9 +400,30 @@ namespace NeonCity
             shopPanel.style.scale = new Scale(new Vector3(fit, fit, 1f));
         }
 
+        /// <summary>
+        /// The prompt is centred on the crosshair. In a low window that
+        /// would put it into the plate with the bag and the credits, and
+        /// there it hangs as much lower as it takes to stay clear.
+        /// </summary>
+        private void FitKioskPrompt()
+        {
+            if (kioskPrompt == null || hudTexture == null) return;
+            float width = hudTexture.width / panelScale;
+            float height = hudTexture.height / panelScale;
+            float top = -PromptRow;
+            if (width * 0.5f + PromptLeft + PromptWidth > width - Margin - PlateWidth)
+            {
+                float plateEnds = Margin + PlateHeight + BagPlateGap + BagPlateHeight;
+                top = Mathf.Max(top, plateEnds + BagPlateGap - height * 0.5f);
+            }
+            if (Mathf.Approximately(top, kioskPromptTop)) return;
+            kioskPromptTop = top;
+            kioskPrompt.style.marginTop = top;
+        }
+
         // ---- Per-frame update --------------------------------------------
 
-        private void RefreshKioskPrompt(float deltaTime, NeonGameMode mode, bool snap)
+        private void RefreshKioskPrompt(float now, float deltaTime, NeonGameMode mode, bool snap)
         {
             bool show = mode == NeonGameMode.Play && !game.InventoryOpen && !game.ShopOpen &&
                         !game.Hidden && game.AimingAtKiosk && game.KioskOpen;
@@ -374,7 +432,45 @@ namespace NeonCity
             kioskPromptFade.Set(kioskPromptShow);
             if (kioskPromptShow <= 0f) return;
 
-            // Whether the trip into the shop is worth it.
+            // E: what the bag holds and what that fetches. With nothing in
+            // it the row goes dim, except just after a sale, when it says
+            // what the sale brought.
+            int count = game.BagCount;
+            float sinceSale = now - game.LastSaleTime;
+            int look = count > 0 ? SellReady
+                : sinceSale < SoldNoteTime ? SellDone
+                : SellNothing;
+            int worth = look == SellReady ? game.BagWorth
+                : look == SellDone ? game.LastSaleCredits
+                : 0;
+            bool lit = look != SellNothing;
+            if (look != shownSellLook || count != shownSellCount || worth != shownSellWorth)
+            {
+                shownSellLook = look;
+                shownSellCount = count;
+                shownSellWorth = worth;
+                shownSellFlash = -1f;
+                kioskSellLine.text = look == SellReady
+                    ? count + (count == 1 ? " BRICK · " : " BRICKS · ") + worth + " CR"
+                    : look == SellDone ? "SOLD · +" + worth + " CR"
+                    : LabelEmpty;
+                kioskSellLine.style.color = lit ? Yellow : Muted;
+                kioskSellTitle.style.color = lit ? Ink : Muted;
+                kioskSellKey.SetBorder(lit ? Yellow : WithAlpha(Muted, LightAlpha(0.45f)));
+            }
+
+            // The key lights up for the moment it did something. Its letter
+            // goes white with it: anything darker would drown in the glow.
+            float flash = 1f - Mathf.Clamp01(sinceSale / SoldFlashTime);
+            if (!Mathf.Approximately(flash, shownSellFlash))
+            {
+                shownSellFlash = flash;
+                kioskSellKey.SetFill(WithAlpha(
+                    Yellow, LightAlpha(Mathf.Lerp(lit ? 0.14f : 0f, 0.6f, flash))));
+                kioskSellLetter.style.color = Color.Lerp(lit ? Yellow : Muted, Ink, flash);
+            }
+
+            // F: whether the trip into the shop is worth it.
             int credits = game.Credits;
             int affordable = 0;
             bool anyLeft = false;

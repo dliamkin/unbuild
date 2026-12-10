@@ -26,6 +26,7 @@ The scene holds a single bootstrap object. The city, camera, post-processing and
 | Mouse | Look |
 | W A S D or arrow keys | Move |
 | Shift | Run |
+| Space | Jump |
 | Left click or E | Take the brick under the crosshair. Hold it down to keep taking |
 | E at a dumpster | Climb in to hide. E again climbs out |
 | Left click or E at a kiosk | Sell everything in the bag |
@@ -56,7 +57,7 @@ Three settings on `Assets/NeonCity/NeonCityConfig.asset` shape the chase:
 
 Every brick you take goes into a bag, and the bag is small. Once it is full the tool takes nothing more until you have sold what you carry.
 
-Kiosks buy bricks. They stand deep in the alleys, far fewer of them than dumpsters, and their orange light shows from the end of the alley. One is always in the block you start beside. Walk up to the hatch and click, and the whole bag turns into credits. Rarer colours pay more, and the inventory lists the price of each.
+Kiosks buy bricks. They stand deep in the alleys, far fewer of them than dumpsters, and their orange light shows from the end of the alley. One is always in the block you start beside. Look at the hatch from close by and a prompt beside the crosshair names the two keys that work there. The upper one is E, with what the bag holds and what that fetches. Press it, or click, and the whole bag turns into credits: the bricks fly from the crosshair to your credits, which go up as they land, and the kiosk's lights flare. Rarer colours pay more, and the inventory lists the price of each.
 
 Only what you have sold is safe. A bust costs you the bag, but never your credits. The vendors also pull their shutters down while a patrol is out, so a full bag has to survive the hunt before it can be sold.
 
@@ -72,7 +73,7 @@ Credits buy upgrades, at the same kiosks.
 
 ## Upgrades
 
-Look at an open kiosk and a prompt beside the crosshair says how many upgrades your credits cover. Press F and the kiosk's shop opens over the paused game. It has a card for each of the five upgrades: a picture of the item, its level, what the next level makes it, and the price. The mouse is a pointer while the shop is open. Click the price on a card to buy it, or press the card's number. F, Escape or the cross in the corner leaves, and the mouse looks around again.
+The lower key of the prompt at a kiosk is F, with how many upgrades your credits cover. Press it and the kiosk's shop opens over the paused game. It has a card for each of the five upgrades: a picture of the item, its level, what the next level makes it, and the price. The mouse is a pointer while the shop is open. Click the price on a card to buy it, or press the card's number. F, Escape or the cross in the corner leaves, and the mouse looks around again.
 
 An item you can afford is lit and turns on its stand, and its button says what buying it would leave you. One you cannot afford is dimmed and stands still. An orange strip under its price says how many credits are still to go, with a meter of how far you have come.
 
@@ -105,6 +106,16 @@ Nobody is safe up there. Citizens see you as they do in the street, and an offic
 | Setting | Effect |
 | --- | --- |
 | Climb Speed | Metres a second up and down the ladder. 2.4 by default. |
+
+## Jumping
+
+Space jumps, about a metre high. The tool reaches from where your eyes are, so at the top of a jump it gets at bricks a metre higher than it does from the ground. That is all a jump gets you: it does not lift you onto or over anything, and the patrol sees and catches you as it does on the ground. A press just before you land counts, so one jump can follow another without a pause.
+
+There is no jumping on the ladder or in a dumpster. Under the awning of a kiosk there is only room for a hop, and a jump from further out stops at the awning's edge until you are down again.
+
+| Setting | Effect |
+| --- | --- |
+| Jump Height | Metres a jump lifts you. 1 by default, 0 turns jumping off. |
 
 ## Saving
 
