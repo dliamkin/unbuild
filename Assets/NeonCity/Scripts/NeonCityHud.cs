@@ -401,6 +401,7 @@ namespace NeonCity
             BuildTree();
 
             game.BrickTaken += OnBrickTaken;
+            game.SetShopPointer(ShopPointedAt);
             RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
             initialised = true;
             Refresh(true);
@@ -415,7 +416,11 @@ namespace NeonCity
         private void OnDestroy()
         {
             RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
-            if (game != null) game.BrickTaken -= OnBrickTaken;
+            if (game != null)
+            {
+                game.BrickTaken -= OnBrickTaken;
+                game.SetShopPointer(null);
+            }
 
             // The panel has to let go of the texture before it is released.
             if (panelSettings != null) panelSettings.targetTexture = null;
@@ -2508,6 +2513,13 @@ namespace NeonCity
             {
                 if (color == Border) return;
                 Border = color;
+                MarkDirtyRepaint();
+            }
+
+            public void SetBorderWidth(float width)
+            {
+                if (width == BorderWidth) return;
+                BorderWidth = width;
                 MarkDirtyRepaint();
             }
 

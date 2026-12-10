@@ -215,7 +215,7 @@ namespace NeonCity
             // So does the shop of a kiosk.
             if (shopOpen)
             {
-                UpdateShop(keyboard);
+                UpdateShop(keyboard, mouse);
                 return;
             }
 

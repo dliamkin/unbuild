@@ -22,19 +22,44 @@ namespace NeonCity
     // Upgrades. Credits buy a bigger bag, a faster scanner, a longer reach
     // and a quieter tool, one level at a time and each level dearer than the
     // last. Any open kiosk sells them: look at it, press F for its shop and
-    // then the number of an item. Levels are kept for good; a bust does not
-    // touch them.
+    // then the number of an item, or click its price. Levels are kept for
+    // good; a bust does not touch them.
     public sealed partial class NeonCityGame
     {
         public const int UpgradeCount = 4;
 
+        /// <summary>The mouse is over nothing that can be clicked in the shop.</summary>
+        public const int ShopNothing = -1;
+
+        /// <summary>The mouse is over the cross that closes the shop.</summary>
+        public const int ShopClose = UpgradeCount;
+
         private readonly int[] upgradeLevels = new int[UpgradeCount];
         private bool shopOpen;
+        private int shopPointed = ShopNothing;
+        private System.Func<Vector2, int> shopPointer;
 
         // ---- Read-only state for the HUD and effects ----------------------
 
         /// <summary>The shop of a kiosk is on screen. The game is paused while it is.</summary>
         public bool ShopOpen => shopOpen;
+
+        /// <summary>
+        /// What the mouse is over in the open shop: the number of an upgrade
+        /// while it is on the foot of that upgrade's card, where the price
+        /// is, ShopClose, or ShopNothing.
+        /// </summary>
+        public int ShopPointed => shopOpen ? shopPointed : ShopNothing;
+
+        /// <summary>
+        /// The HUD lays the shop out, so only the HUD knows what lies under
+        /// the mouse. This gives the game a way to ask it: from a position on
+        /// the screen to what ShopPointed returns.
+        /// </summary>
+        public void SetShopPointer(System.Func<Vector2, int> pointedAt)
+        {
+            shopPointer = pointedAt;
+        }
 
         /// <summary>Time.time of the last purchase, or a large negative number.</summary>
         public float LastPurchaseTime { get; private set; } = -1000f;
@@ -122,21 +147,51 @@ namespace NeonCity
             if (targetKiosk < 0 || !KioskOpen) return false;
 
             shopOpen = true;
+            shopPointed = ShopNothing;
             scanning = false;
+            // The shop is worked with the mouse as well as with the keys.
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
             // A pause is a good moment to put everything on disk.
             SaveIfDirty();
             return true;
         }
 
-        /// <summary>In the shop the number keys buy, and F or Escape leaves.</summary>
-        private void UpdateShop(Keyboard keyboard)
+        /// <summary>Back to the street, and the mouse looks around again.</summary>
+        private void CloseShop()
         {
-            if (keyboard == null) return;
-            if (keyboard.fKey.wasPressedThisFrame || keyboard.escapeKey.wasPressedThisFrame)
+            shopOpen = false;
+            shopPointed = ShopNothing;
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+        }
+
+        /// <summary>
+        /// In the shop the number keys buy, and F or Escape leaves. The mouse
+        /// does the same: a click on a price buys, a click on the cross leaves.
+        /// </summary>
+        private void UpdateShop(Keyboard keyboard, Mouse mouse)
+        {
+            shopPointed = ShopNothing;
+            bool clicked = false;
+            if (mouse != null && shopPointer != null)
             {
-                shopOpen = false;
+                shopPointed = shopPointer(mouse.position.ReadValue());
+                clicked = mouse.leftButton.wasPressedThisFrame;
+            }
+
+            bool leave = clicked && shopPointed == ShopClose;
+            if (keyboard != null)
+                leave |= keyboard.fKey.wasPressedThisFrame || keyboard.escapeKey.wasPressedThisFrame;
+            if (leave)
+            {
+                CloseShop();
                 return;
             }
+
+            if (clicked && shopPointed >= 0 && shopPointed < UpgradeCount)
+                BuyUpgrade((NeonUpgrade)shopPointed);
+            if (keyboard == null) return;
 
             for (int i = 0; i < UpgradeCount; i++)
             {
