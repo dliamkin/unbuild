@@ -78,6 +78,7 @@ namespace NeonCity
 
         private NeonCityConfig config;
         private NeonCityWorld world;
+        private NeonCitySigns signs;
         private NeonCityBootstrap bootstrap;
         private NeonCityLights lights;
         private Camera cameraComponent;
@@ -133,11 +134,12 @@ namespace NeonCity
         public event System.Action<NeonTakeEvent> BrickTaken;
 
         public void Initialize(NeonCityConfig cityConfig, NeonCityWorld cityWorld,
-                               NeonCityBootstrap cityBootstrap, NeonCityLights cityLights,
-                               Camera camera)
+                               NeonCitySigns citySigns, NeonCityBootstrap cityBootstrap,
+                               NeonCityLights cityLights, Camera camera)
         {
             config = cityConfig;
             world = cityWorld;
+            signs = citySigns;
             bootstrap = cityBootstrap;
             lights = cityLights;
             cameraComponent = camera;
@@ -167,6 +169,7 @@ namespace NeonCity
             UpdatePatrolLights();
             UpdateDumpsters();
             UpdateKiosks();
+            UpdateLadderModel();
             UpdateTool();
         }
 
@@ -240,6 +243,7 @@ namespace NeonCity
             UpdateRayTarget();
 
             if (TryOpenShop(keyboard)) return;
+            UpdateLadder(keyboard);
 
             // E is the hand: it climbs into a dumpster under the crosshair and
             // back out of one, and otherwise does what a click does: sell at a
@@ -304,6 +308,9 @@ namespace NeonCity
 
         private void UpdateMovement(Keyboard keyboard)
         {
+            // On the ladder the same keys climb. A step off it is a step in the street.
+            if (ladderUp && ClimbLadder(keyboard)) return;
+
             Vector2 input = Vector2.zero;
             bool running = false;
             if (keyboard != null && !Hidden)
@@ -364,20 +371,21 @@ namespace NeonCity
             }
             int dumpster = FindDumpster(ray, Mathf.Min(TakeReach, brickDistance),
                                         out float dumpsterDistance);
-            // And a kiosk in front of either takes it from both.
+            // And a kiosk in front of either takes it from both. Neither is
+            // of any use from the ladder: selling and hiding are done on foot.
             int kiosk = FindKiosk(ray, dumpsterDistance, out float kioskDistance);
             if (kiosk >= 0)
             {
                 targetPart = null;
                 targetIndex = -1;
-                if (kioskDistance <= KioskReach) targetKiosk = kiosk;
+                if (kioskDistance <= KioskReach && !ladderUp) targetKiosk = kiosk;
             }
             else if (dumpster >= 0)
             {
                 // No reaching through it for the wall behind, either.
                 targetPart = null;
                 targetIndex = -1;
-                if (dumpsterDistance <= HideReach) targetDumpster = dumpster;
+                if (dumpsterDistance <= HideReach && !ladderUp) targetDumpster = dumpster;
             }
             PublishAimTarget(targetPart != null);
         }
@@ -890,6 +898,7 @@ namespace NeonCity
             lockMeter = 0f;
             ClearPatrols();
             LeaveHideout();
+            LeaveLadder();
             ResetTrail();
 
             playerPosition = new Vector3(5f, 0f, 30f);

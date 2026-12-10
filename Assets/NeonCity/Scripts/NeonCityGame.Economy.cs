@@ -84,10 +84,23 @@ namespace NeonCity
             int value = values != null && values.Length > 0
                 ? Mathf.Max(0, values[Mathf.Clamp(colorIndex, 0, values.Length - 1)])
                 : 1;
-            int bands = config.HeightBand > 0f
-                ? Mathf.FloorToInt(Mathf.Max(0f, height) / config.HeightBand)
-                : 0;
-            return value * (1 + bands);
+            return value * PayFactor(height);
+        }
+
+        /// <summary>
+        /// How many times its street value the brick under the crosshair
+        /// pays: 1 down in the street, and 1 without a brick there.
+        /// </summary>
+        public int TargetPayFactor => targetPart != null
+            ? PayFactor(targetPart.Bricks[targetIndex].MinAndColor.y)
+            : 1;
+
+        /// <summary>A brick pays its value once, and once more for every full height band under it.</summary>
+        private int PayFactor(float height)
+        {
+            return config.HeightBand > 0f
+                ? 1 + Mathf.FloorToInt(Mathf.Max(0f, height) / config.HeightBand)
+                : 1;
         }
 
         // ---- The bag -----------------------------------------------------

@@ -16,17 +16,20 @@ namespace NeonCity
         Reach,
 
         /// <summary>Suspicion a take raises when nobody sees it.</summary>
-        Silencer
+        Silencer,
+
+        /// <summary>How high the ladder goes, in metres. Nothing until the first one is bought.</summary>
+        Ladder
     }
 
-    // Upgrades. Credits buy a bigger bag, a faster scanner, a longer reach
-    // and a quieter tool, one level at a time and each level dearer than the
-    // last. Any open kiosk sells them: look at it, press F for its shop and
-    // then the number of an item, or click its price. Levels are kept for
-    // good; a bust does not touch them.
+    // Upgrades. Credits buy a bigger bag, a faster scanner, a longer reach,
+    // a quieter tool and a ladder, one level at a time and each level dearer
+    // than the last. Any open kiosk sells them: look at it, press F for its
+    // shop and then the number of an item, or click its price. Levels are
+    // kept for good; a bust does not touch them.
     public sealed partial class NeonCityGame
     {
-        public const int UpgradeCount = 4;
+        public const int UpgradeCount = 5;
 
         /// <summary>The mouse is over nothing that can be clicked in the shop.</summary>
         public const int ShopNothing = -1;
@@ -123,7 +126,8 @@ namespace NeonCity
                 case NeonUpgrade.Bag: return config.BagUpgrades;
                 case NeonUpgrade.Scanner: return config.ScannerUpgrades;
                 case NeonUpgrade.Reach: return config.ReachUpgrades;
-                default: return config.SilencerUpgrades;
+                case NeonUpgrade.Silencer: return config.SilencerUpgrades;
+                default: return config.LadderUpgrades;
             }
         }
 
@@ -134,7 +138,9 @@ namespace NeonCity
                 case NeonUpgrade.Bag: return config.BagCapacity;
                 case NeonUpgrade.Scanner: return config.TakeCooldown;
                 case NeonUpgrade.Reach: return config.TakeReach;
-                default: return config.TakeSuspicion;
+                case NeonUpgrade.Silencer: return config.TakeSuspicion;
+                // There is no ladder to start with.
+                default: return 0f;
             }
         }
 

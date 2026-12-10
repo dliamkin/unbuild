@@ -969,6 +969,96 @@ namespace NeonCity
             return IsLineBlocked(start, end, margin, true);
         }
 
+        /// <summary>
+        /// The wall someone at street level has in front of them: where a
+        /// line from a point first meets a building within reach, which way
+        /// that wall faces and how high it stands. The point is kept the
+        /// clearance away from both ends of the wall.
+        /// </summary>
+        public bool TryFindWall(Vector2 from, Vector2 direction, float reach, float clearance,
+                                out Vector2 point, out Vector2 outward, out float height)
+        {
+            point = from;
+            outward = Vector2.zero;
+            height = 0f;
+            float length = direction.magnitude;
+            if (length < 0.0001f) return false;
+            direction /= length;
+
+            Vector2 end = from + direction * reach;
+            BlockRun(Mathf.Min(from.x, end.x), Mathf.Max(from.x, end.x), 0f, out int i0, out int i1);
+            BlockRun(Mathf.Min(from.y, end.y), Mathf.Max(from.y, end.y), 0f, out int j0, out int j1);
+            int side = 2 * BlocksPerSide;
+            float nearest = reach;
+            bool found = false;
+            for (int j = j0; j <= j1; j++)
+            {
+                for (int i = i0; i <= i1; i++)
+                {
+                    int slot = (j + BlocksPerSide) * side + i + BlocksPerSide;
+                    foreach (BuildingPart part in blockParts[slot])
+                    {
+                        Vector2 boxMin = new Vector2(part.Min.x, part.Min.z);
+                        Vector2 boxMax = boxMin + new Vector2(part.Size.x, part.Size.z);
+
+                        // Where the line goes into the footprint, and through which side.
+                        float enter = 0f;
+                        float leave = nearest;
+                        int entered = -1;
+                        for (int axis = 0; axis < 2 && enter <= leave; axis++)
+                        {
+                            float origin = axis == 0 ? from.x : from.y;
+                            float delta = axis == 0 ? direction.x : direction.y;
+                            float min = axis == 0 ? boxMin.x : boxMin.y;
+                            float max = axis == 0 ? boxMax.x : boxMax.y;
+                            if (Mathf.Abs(delta) < 0.0001f)
+                            {
+                                if (origin < min || origin > max) leave = -1f;
+                                continue;
+                            }
+                            float t0 = (min - origin) / delta;
+                            float t1 = (max - origin) / delta;
+                            if (t0 > t1) (t0, t1) = (t1, t0);
+                            if (t0 > enter)
+                            {
+                                enter = t0;
+                                entered = axis;
+                            }
+                            leave = Mathf.Min(leave, t1);
+                        }
+                        // No side to go in through means the line starts inside.
+                        if (entered < 0 || enter > leave) continue;
+
+                        nearest = enter;
+                        found = true;
+                        point = from + direction * enter;
+                        height = part.Size.y;
+                        if (entered == 0)
+                        {
+                            outward = new Vector2(direction.x > 0f ? -1f : 1f, 0f);
+                            point.x = direction.x > 0f ? boxMin.x : boxMax.x;
+                            point.y = AlongWall(point.y, boxMin.y, boxMax.y, clearance);
+                        }
+                        else
+                        {
+                            outward = new Vector2(0f, direction.y > 0f ? -1f : 1f);
+                            point.y = direction.y > 0f ? boxMin.y : boxMax.y;
+                            point.x = AlongWall(point.x, boxMin.x, boxMax.x, clearance);
+                        }
+                    }
+                }
+            }
+            return found;
+        }
+
+        /// <summary>A place along a wall, kept the clearance away from its two ends.</summary>
+        private static float AlongWall(float at, float start, float end, float clearance)
+        {
+            return end - start > 2f * clearance
+                ? Mathf.Clamp(at, start + clearance, end - clearance)
+                : 0.5f * (start + end);
+        }
+
         private bool IsPointBlocked(Vector3 position, bool propsToo)
         {
             // Half the width of whoever is asking.

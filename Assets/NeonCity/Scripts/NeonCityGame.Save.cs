@@ -13,7 +13,9 @@ namespace NeonCity
     // begins at the same corner.
     public sealed partial class NeonCityGame
     {
-        // 2 added the upgrades. A file of version 1 loads without any.
+        // 2 added the upgrades. A file of version 1 loads without any. The
+        // ladder came later as one more entry in their list; a file from
+        // before it loads with no ladder, so the version stayed as it was.
         private const int SaveVersion = 2;
         private const string SaveFileName = "save.json";
         private const string BrokenFileName = "save.broken.json";

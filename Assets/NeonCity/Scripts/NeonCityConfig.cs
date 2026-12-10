@@ -73,6 +73,8 @@ namespace NeonCity
         [Range(0.0001f, 0.01f)] public float LookSensitivity = 0.0023f;
         [Range(1f, 12f)] public float TakeReach = 5.5f;
         [Range(0.05f, 1f)] public float TakeCooldown = 0.22f;
+        [Tooltip("Metres a second up and down the ladder. Shift is half as fast again.")]
+        [Range(0.5f, 8f)] public float ClimbSpeed = 2.4f;
 
         [Header("Economy")]
         [Tooltip("Bricks the bag holds. A full bag has to be sold before the next take.")]
@@ -111,6 +113,12 @@ namespace NeonCity
         {
             new NeonUpgradeStep(1.6f, 120), new NeonUpgradeStep(1.3f, 320), new NeonUpgradeStep(1f, 850),
             new NeonUpgradeStep(0.8f, 2200), new NeonUpgradeStep(0.6f, 5500)
+        };
+        [Tooltip("How high each ladder a kiosk sells goes, in metres, and what it costs. The game starts without one.")]
+        public NeonUpgradeStep[] LadderUpgrades =
+        {
+            new NeonUpgradeStep(4f, 150), new NeonUpgradeStep(7f, 400), new NeonUpgradeStep(11f, 1000),
+            new NeonUpgradeStep(16f, 2500), new NeonUpgradeStep(22f, 6000), new NeonUpgradeStep(30f, 14000)
         };
 
         [Header("Saving")]
