@@ -34,6 +34,12 @@ namespace NeonCity
         public bool DrawnAsBricks;
         public int[] Removed;
         public int RemovedCount;
+
+        /// <summary>
+        /// Bricks taken in an earlier session, one bit per brick, until the
+        /// part's bricks are generated and the holes are cut into them.
+        /// </summary>
+        public byte[] SavedHoles;
         public BoxInstance[] Bricks;
         public ComputeBuffer BrickBuffer;
         public MaterialPropertyBlock BrickProperties;
@@ -205,6 +211,12 @@ namespace NeonCity
         public NeonCityConfig Config { get; private set; }
         public int TotalBricks { get; private set; }
 
+        /// <summary>
+        /// A number that changes when the city is built differently. A saved
+        /// game only fits the city it was played in.
+        /// </summary>
+        public int Fingerprint { get; private set; }
+
         /// <summary>Shared material for citizens, cars and the tool. Colour is set per renderer.</summary>
         public Material PropMaterial { get; private set; }
 
@@ -223,6 +235,7 @@ namespace NeonCity
             groundMaterial.renderQueue = 2050;
             PropMaterial = CreateMaterial(propShader, "NeonCity/Prop");
             GenerateCity();
+            Fingerprint = ComputeFingerprint();
             IndexBlocks();
             GenerateDumpsters();
             GenerateKiosks();
@@ -479,6 +492,25 @@ namespace NeonCity
                         }
                     }
                 }
+            }
+        }
+
+        /// <summary>Hash of where every part stands and how many bricks it has.</summary>
+        private int ComputeFingerprint()
+        {
+            unchecked
+            {
+                uint hash = (uint)parts.Count;
+                foreach (BuildingPart part in parts)
+                {
+                    hash = Hash(hash + (uint)Mathf.RoundToInt(part.Min.x));
+                    hash = Hash(hash + (uint)Mathf.RoundToInt(part.Min.y));
+                    hash = Hash(hash + (uint)Mathf.RoundToInt(part.Min.z));
+                    hash = Hash(hash + (uint)part.Width);
+                    hash = Hash(hash + (uint)part.Depth);
+                    hash = Hash(hash + (uint)part.Height);
+                }
+                return (int)hash;
             }
         }
 
@@ -810,13 +842,18 @@ namespace NeonCity
             lodProperties.SetFloat(ModeId, 1f);
         }
 
+        /// <summary>How many bricks a part is built from. Known before they are generated.</summary>
+        public static int BrickCount(BuildingPart part)
+        {
+            return (part.Width + part.Depth - 2) * part.Height;
+        }
+
         public void EnsureBricks(BuildingPart part)
         {
             if (part.BricksGenerated) return;
 
             int courseCount = part.Height;
-            int brickCountPerCourse = part.Width + part.Depth - 2;
-            int brickCount = brickCountPerCourse * courseCount;
+            int brickCount = BrickCount(part);
             part.Removed = new int[brickCount];
             part.Bricks = new BoxInstance[brickCount];
             int index = 0;
@@ -861,6 +898,18 @@ namespace NeonCity
                                           part.ColorIndex),
                 SizeAndFx = new Vector4(part.Width - 2, part.Height, part.Depth - 2, 1f)
             };
+
+            // Bricks taken in an earlier session are gone from the start.
+            if (part.SavedHoles != null)
+            {
+                for (int i = 0; i < brickCount; i++)
+                {
+                    if ((part.SavedHoles[i >> 3] & (1 << (i & 7))) == 0) continue;
+                    part.Removed[i] = 1;
+                    part.Bricks[i].SizeAndFx = Vector4.zero;
+                }
+                part.SavedHoles = null;
+            }
 
             part.BricksGenerated = true;
             part.BrickBuffer = new ComputeBuffer(brickCount + 1, BoxInstance.Stride);
@@ -1070,6 +1119,72 @@ namespace NeonCity
             part.RemovedCount++;
             part.Bricks[brickIndex].SizeAndFx = Vector4.zero;
             part.BrickBuffer.SetData(part.Bricks, brickIndex, brickIndex, 1);
+        }
+
+        // ---- Holes, for the saved game -----------------------------------
+        // Which bricks of a part are gone is one bit per brick, in the order
+        // the bricks are generated in.
+
+        /// <summary>The bricks taken from a part, or null if it is whole.</summary>
+        public byte[] GetHoles(BuildingPart part)
+        {
+            if (part.RemovedCount == 0) return null;
+            if (!part.BricksGenerated) return part.SavedHoles;
+
+            byte[] holes = new byte[(part.Removed.Length + 7) / 8];
+            for (int i = 0; i < part.Removed.Length; i++)
+            {
+                if (part.Removed[i] != 0) holes[i >> 3] |= (byte)(1 << (i & 7));
+            }
+            return holes;
+        }
+
+        /// <summary>
+        /// Takes the bricks of a saved game out of a part again. Returns how
+        /// many that is, or 0 if the holes do not fit the part. The part must
+        /// not be the one under the crosshair.
+        /// </summary>
+        public int SetHoles(int partIndex, int brickCount, byte[] holes)
+        {
+            if (partIndex < 0 || partIndex >= parts.Count || holes == null) return 0;
+
+            BuildingPart part = parts[partIndex];
+            if (brickCount != BrickCount(part) || holes.Length != (brickCount + 7) / 8) return 0;
+
+            int removed = 0;
+            for (int i = 0; i < brickCount; i++)
+            {
+                if ((holes[i >> 3] & (1 << (i & 7))) != 0) removed++;
+            }
+
+            // The holes are cut when the part's bricks are next generated.
+            DropBricks(part);
+            part.SavedHoles = removed > 0 ? holes : null;
+            part.RemovedCount = removed;
+            return removed;
+        }
+
+        /// <summary>Puts every taken brick back. Nothing may be under the crosshair.</summary>
+        public void RestoreAllBricks()
+        {
+            foreach (BuildingPart part in parts)
+            {
+                if (part.RemovedCount == 0) continue;
+                DropBricks(part);
+                part.SavedHoles = null;
+                part.RemovedCount = 0;
+            }
+        }
+
+        /// <summary>Forgets a part's bricks. They are generated afresh when next needed.</summary>
+        private static void DropBricks(BuildingPart part)
+        {
+            if (!part.BricksGenerated) return;
+            part.BrickBuffer.Release();
+            part.BrickBuffer = null;
+            part.Bricks = null;
+            part.Removed = null;
+            part.BricksGenerated = false;
         }
 
         private void UpdateSharedProperties(Vector3 cameraPosition)

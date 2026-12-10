@@ -110,6 +110,13 @@ namespace NeonCity
         private const string HintHidden = "E CLIMB OUT · MOUSE LOOK";
         private const string HintFull = "BAG FULL · SELL IT AT A KIOSK IN THE ALLEYS";
         private const string BustedPlain = "SOMEBODY SAW. RESETTING SUSPICION…";
+        private const string StartFresh = "CLICK TO PLAY";
+        private const string StartSaved = "CLICK TO CONTINUE";
+        private const string WipeHolding = "KEEP HOLDING TO WIPE THE SAVED GAME";
+        private const string WipeDone = "SAVED GAME WIPED · STARTING FROM NOTHING";
+        private const string PausedPlain = "PAUSED · TAB TO CLOSE";
+        private const string PausedSaved = "PAUSED · GAME SAVED · TAB TO CLOSE";
+        private const string PausedUnsaved = "PAUSED · NOT SAVED · TAB TO CLOSE";
 
         // Every text that changes while playing comes from a table, so a
         // running game never builds strings.
@@ -180,8 +187,29 @@ namespace NeonCity
         private Fader titleFade;
         private GlitchTitle logo;
         private Plate startButton;
+        private Label startLabel;
         private float nextGlitch = 3f;
         private float glitchEnd = -1f;
+
+        // The saved game on the title screen: nothing, a summary, the hold
+        // that wipes it, and the note that it is gone.
+        private const int SaveNone = 0;
+        private const int SaveFound = 1;
+        private const int SaveWiping = 2;
+        private const int SaveWiped = 3;
+        private const float WipeBarWidth = 96f;
+        private const float WipeNoteTime = 3f;
+
+        private VisualElement saveRow;
+        private Fader saveFade;
+        private Label saveLine;
+        private VisualElement wipeTrack;
+        private VisualElement wipeBar;
+        private int saveState = -1;
+        private int saveBricks = -1;
+        private int saveCredits = -1;
+        private float shownWipe = -1f;
+        private int titleRepaints;
 
         // Playing.
         private VisualElement playLayer;
@@ -292,6 +320,7 @@ namespace NeonCity
         private readonly Plate[] colorSwatches = new Plate[6];
         private Label sectionLabel;
         private Label sectionValue;
+        private Label pausedLabel;
         private bool inventoryShown;
         private float inventoryShow;
 
@@ -717,10 +746,34 @@ namespace NeonCity
             startButton.style.paddingTop = 11f;
             startButton.style.paddingBottom = 9f;
             row.Add(startButton);
-            Text(startButton, oxSemiBold, 14f, Yellow, 3.4f, "CLICK TO PLAY");
+            startLabel = Text(startButton, oxSemiBold, 14f, Yellow, 3.4f, StartFresh);
 
             Label controls = Text(row, monoRegular, 11f, Muted, 1.1f, HintCalm);
             controls.style.marginLeft = 20f;
+
+            // Only there when a saved game was loaded, so a first start looks
+            // as it always did.
+            saveRow = Box(column);
+            saveRow.style.flexDirection = FlexDirection.Row;
+            saveRow.style.alignItems = Align.Center;
+            saveRow.style.marginTop = 14f;
+            saveRow.style.marginLeft = 3f;
+            saveRow.style.display = DisplayStyle.None;
+            saveFade = new Fader(saveRow);
+            saveLine = Text(saveRow, monoRegular, 11f, Muted, 1.1f, "");
+
+            wipeTrack = Box(saveRow);
+            wipeTrack.style.marginLeft = 14f;
+            wipeTrack.style.width = WipeBarWidth;
+            wipeTrack.style.height = 3f;
+            wipeTrack.style.backgroundColor = WithAlpha(Ink, LightAlpha(0.16f));
+            wipeBar = Box(wipeTrack);
+            wipeBar.style.position = Position.Absolute;
+            wipeBar.style.left = 0f;
+            wipeBar.style.top = 0f;
+            wipeBar.style.bottom = 0f;
+            wipeBar.style.width = 0f;
+            wipeBar.style.backgroundColor = Red;
         }
 
         private void BuildPlay()
@@ -1042,10 +1095,10 @@ namespace NeonCity
 
             Label title = Text(panel, oxSemiBold, 22f, Cyan, 4.4f, "INVENTORY");
             Place(title, pad, 24f);
-            Label paused = Text(panel, monoRegular, 11f, Muted, 1.65f, "PAUSED · TAB TO CLOSE");
-            paused.style.position = Position.Absolute;
-            paused.style.right = pad;
-            paused.style.top = 30f;
+            pausedLabel = Text(panel, monoRegular, 11f, Muted, 1.65f, PausedPlain);
+            pausedLabel.style.position = Position.Absolute;
+            pausedLabel.style.right = pad;
+            pausedLabel.style.top = 30f;
 
             Hairline(panel, pad, 60f, width - pad * 2f, WithAlpha(Ink, LightAlpha(0.25f)));
 
@@ -1159,6 +1212,7 @@ namespace NeonCity
             // The border of the start prompt breathes at 0.8 Hz.
             float pulse = 0.8f + 0.2f * Mathf.Sin(now * (2f * Mathf.PI * 0.8f));
             startButton.SetBorder(WithAlpha(Yellow, pulse));
+            RefreshSavedGame(now);
 
             if (glitchEnd >= 0f)
             {
@@ -1176,6 +1230,63 @@ namespace NeonCity
                 float shift = NextRandom() < 0.5f ? 6f : -6f;
                 logo.SetGlitch(true, first, second, shift, -shift * 0.67f, shift > 0f ? -2f : 2f);
                 glitchEnd = now + GlitchTime;
+            }
+        }
+
+        /// <summary>
+        /// Under the start prompt: what the saved game holds and how to start
+        /// over instead, the hold that wipes it, and a note once it is gone.
+        /// </summary>
+        private void RefreshSavedGame(float now)
+        {
+            bool saved = game.HasProgress;
+            float wipe = game.WipeProgress;
+            float sinceWipe = now - game.LastWipeTime;
+            int state = saved ? (wipe > 0f ? SaveWiping : SaveFound)
+                : sinceWipe < WipeNoteTime ? SaveWiped
+                : SaveNone;
+
+            if (state != saveState ||
+                (saved && (game.BricksTaken != saveBricks || game.Credits != saveCredits)))
+            {
+                saveState = state;
+                saveBricks = game.BricksTaken;
+                saveCredits = game.Credits;
+
+                startLabel.text = saved ? StartSaved : StartFresh;
+                saveRow.style.display = state == SaveNone ? DisplayStyle.None : DisplayStyle.Flex;
+                wipeTrack.style.display = state == SaveWiping ? DisplayStyle.Flex : DisplayStyle.None;
+                saveLine.style.color = state == SaveWiping ? Red : state == SaveWiped ? Amber : Muted;
+                saveLine.text = state == SaveWiping ? WipeHolding
+                    : state == SaveWiped ? WipeDone
+                    : state == SaveFound
+                        ? "SAVED GAME · " + saveBricks + (saveBricks == 1 ? " BRICK" : " BRICKS") +
+                          " TAKEN · " + saveCredits + " CR" +
+                          (game.HuntWaiting ? " · A PATROL IS OUT" : "") +
+                          " · HOLD DEL TO START OVER"
+                        : "";
+
+                // The start prompt changed size and the block above the row
+                // moved: redraw once the layout has settled.
+                titleRepaints = 2;
+            }
+
+            saveFade.Set(state == SaveWiped ? (WipeNoteTime - sinceWipe) / 0.4f : 1f);
+
+            if (state == SaveWiping)
+            {
+                float width = Mathf.Round(WipeBarWidth * wipe * panelScale) / panelScale;
+                if (!Mathf.Approximately(width, shownWipe))
+                {
+                    shownWipe = width;
+                    wipeBar.style.width = width;
+                }
+            }
+
+            if (titleRepaints > 0)
+            {
+                titleRepaints--;
+                RepaintDrawn();
             }
         }
 
@@ -1669,6 +1780,12 @@ namespace NeonCity
             inventoryRoom.text = "OF " + game.BagCapacity;
             inventoryCredits.text = game.Credits.ToString();
             inventoryWorth.text = game.BagWorth + " CR";
+
+            // Opening the inventory saves, so this is true by the time it is read.
+            pausedLabel.text = game.Saving ? PausedSaved
+                : game.SaveBroken ? PausedUnsaved
+                : PausedPlain;
+            pausedLabel.style.color = game.SaveBroken ? Amber : Muted;
 
             Vector4[] palette = world.Palette;
             IReadOnlyList<int> byColor = game.BagByColor;

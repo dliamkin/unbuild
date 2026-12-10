@@ -86,6 +86,10 @@ namespace NeonCity
         [Tooltip("One kiosk stands in every square of this many blocks a side.")]
         [Range(1, 5)] public int KioskSpacing = 3;
 
+        [Header("Saving")]
+        [Tooltip("Keep credits, the bag and every taken brick from one session to the next. Off, a session starts from nothing and leaves the saved game alone.")]
+        public bool SaveProgress = true;
+
         [Header("Patrol")]
         [Tooltip("How fast officers run, as a multiple of the player's run speed.")]
         [Range(0.8f, 1.5f)] public float OfficerSpeed = 1.1f;

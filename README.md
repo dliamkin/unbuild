@@ -30,6 +30,7 @@ The scene holds a single bootstrap object. The city, camera, post-processing and
 | E at a dumpster | Climb in to hide. E again climbs out |
 | Left click or E at a kiosk | Sell everything in the bag |
 | Tab | Inventory: the bag, what it is worth, and your credits |
+| Hold Delete on the title screen | Wipe the saved game and start over |
 
 ## How it plays
 
@@ -64,6 +65,20 @@ Credits have nothing to buy yet. Upgrades come next.
 | Height Band | Bricks from higher up pay more: every full band of this many metres adds a brick's value once more. 10 by default, 0 turns it off. |
 | Bust Takes Bag | Turn off to keep the bag after a bust. |
 | Kiosk Spacing | One kiosk stands in every square of this many blocks a side. 3 by default. Read when the city is built, so change it before pressing Play. |
+
+## Saving
+
+The game saves itself. Credits, the bag, suspicion and every brick you have taken are written to disk a few seconds after they change, and at once when you sell, get busted, open the inventory or quit. The next session starts with the same holes in the same walls. It always starts at the same corner, though: where you stood is not kept.
+
+Quitting does not shake a patrol off. Leave during a hunt and the patrol is out again when you come back.
+
+When there is a saved game, the title screen says what is in it. Hold Delete there for a moment and a half to wipe it and start from nothing.
+
+The file is `save.json` in Unity's persistent data folder for the project. On Windows that is `%USERPROFILE%\AppData\LocalLow\DefaultCompany\unbuild`. The Editor and a built player share it. A file that cannot be read is not loaded and not overwritten: it is kept beside the new one as `save.broken.json`. The holes belong to the city they were made in. If the city is ever generated differently, credits and the bag still load and the walls start whole.
+
+| Setting | Effect |
+| --- | --- |
+| Save Progress | Turn off and every session starts from nothing. The saved game is left alone. |
 
 ## Tuning the look
 

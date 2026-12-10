@@ -651,6 +651,7 @@ namespace NeonCity
             }
             while (patrolCars.Count < 2)
                 SpawnPatrol(player);
+            SaveSoon();
         }
 
         /// <summary>
@@ -1571,6 +1572,7 @@ namespace NeonCity
                 mode = NeonGameMode.Busted;
                 bustedTimer = 2.6f;
                 LoseBag();
+                SaveGame();
                 return;
             }
 
@@ -1696,6 +1698,7 @@ namespace NeonCity
             suspicion = 55f;
             lockMeter = 0f;
             huntState = NeonHuntState.None;
+            SaveSoon();
 
             // Nobody vanishes: officers walk back to their cars, which drive off.
             foreach (PatrolCar car in patrolCars)
