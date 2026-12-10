@@ -52,6 +52,19 @@ namespace NeonCity
         public Vector2 HalfSize;
     }
 
+    /// <summary>A vendor's kiosk standing against a wall deep inside a block. It buys bricks.</summary>
+    public sealed class NeonKiosk
+    {
+        /// <summary>Centre on the ground, as (x, z).</summary>
+        public Vector2 Center;
+
+        /// <summary>Unit direction from the wall behind it out into the open.</summary>
+        public Vector2 Facing;
+
+        /// <summary>Half the footprint along the world axes.</summary>
+        public Vector2 HalfSize;
+    }
+
     public sealed class NeonCityWorld : MonoBehaviour
     {
         private const int BlocksPerSide = 5;
@@ -80,6 +93,16 @@ namespace NeonCity
         public const float DumpsterHeight = 1.3f;
         private const float DumpsterWallGap = 0.12f;
         private const float DumpsterChance = 0.4f;
+
+        public const float KioskLength = 1.8f;
+        public const float KioskDepth = 1f;
+        public const float KioskHeight = 2.5f;
+        private const float KioskWallGap = 0.06f;
+        private const float KioskCornerClearance = 2.2f;
+        private const float KioskDumpsterClearance = 3.5f;
+
+        // The block the game starts beside. A kiosk is kept close to it.
+        private static readonly Vector2Int HomeBlock = new Vector2Int(0, 0);
 
         private static readonly int InstancesId = Shader.PropertyToID("_Instances");
         private static readonly int ModeId = Shader.PropertyToID("_Mode");
@@ -133,11 +156,35 @@ namespace NeonCity
         private readonly System.Random random = new System.Random(11);
         private readonly List<BuildingPart> parts = new List<BuildingPart>();
         private readonly List<NeonDumpster> dumpsters = new List<NeonDumpster>();
+        private readonly List<NeonKiosk> kiosks = new List<NeonKiosk>();
+
+        /// <summary>The ground a dumpster or a kiosk stands on.</summary>
+        private struct Footprint
+        {
+            public Vector2 Center;
+            public Vector2 HalfSize;
+        }
+
+        /// <summary>A ground-floor wall that faces an alley or a yard, not the street.</summary>
+        private struct InnerWall
+        {
+            public Vector2Int Block;
+
+            /// <summary>One end of the wall, as (x, z).</summary>
+            public Vector2 Start;
+
+            /// <summary>Unit direction the wall runs in.</summary>
+            public Vector2 Along;
+            public float Length;
+
+            /// <summary>Unit normal of the wall.</summary>
+            public Vector2 Outward;
+        }
 
         // What stands on the ground, block by block, so that a collision or
         // sight query only looks at the blocks it reaches into.
         private List<BuildingPart>[] blockParts;
-        private List<NeonDumpster>[] blockDumpsters;
+        private List<Footprint>[] blockProps;
         private float blockSlack;
         private Mesh unitCube;
         private Mesh groundMesh;
@@ -151,6 +198,7 @@ namespace NeonCity
 
         public IReadOnlyList<BuildingPart> Parts => parts;
         public IReadOnlyList<NeonDumpster> Dumpsters => dumpsters;
+        public IReadOnlyList<NeonKiosk> Kiosks => kiosks;
 
         /// <summary>Distance from the origin to the centre line of the outermost streets.</summary>
         public float StreetLimit => BlocksPerSide * Config.BlockPitch;
@@ -177,6 +225,7 @@ namespace NeonCity
             GenerateCity();
             IndexBlocks();
             GenerateDumpsters();
+            GenerateKiosks();
             CreateLodBuffer();
             initialized = true;
         }
@@ -434,18 +483,13 @@ namespace NeonCity
         }
 
         /// <summary>
-        /// Stands dumpsters against the walls that face an alley or a yard. Where
-        /// they go depends on the walls alone, so the city's own random sequence
-        /// is left untouched.
+        /// The ground-floor walls that face into their block, in the order the
+        /// city was built.
         /// </summary>
-        private void GenerateDumpsters()
+        private List<InnerWall> FindInnerWalls()
         {
-            if (!Config.Dumpsters) return;
-
             float pitch = Config.BlockPitch;
-            var served = new HashSet<Vector2Int>();
-            var spare = new Dictionary<Vector2Int, NeonDumpster>();
-
+            var walls = new List<InnerWall>();
             foreach (BuildingPart part in parts)
             {
                 if (part.Min.y > 0.01f) continue;
@@ -462,13 +506,41 @@ namespace NeonCity
 
                 // A wall more than a setback away from the block's edge faces inwards.
                 if (blockX + BlockSpan - x1 > 3f)
-                    AddDumpsters(block, new Vector2(x1, z0), Vector2.up, z1 - z0, Vector2.right, served, spare);
+                    walls.Add(Wall(block, new Vector2(x1, z0), Vector2.up, z1 - z0, Vector2.right));
                 if (x0 - blockX > 3f)
-                    AddDumpsters(block, new Vector2(x0, z0), Vector2.up, z1 - z0, Vector2.left, served, spare);
+                    walls.Add(Wall(block, new Vector2(x0, z0), Vector2.up, z1 - z0, Vector2.left));
                 if (blockZ + BlockSpan - z1 > 3f)
-                    AddDumpsters(block, new Vector2(x0, z1), Vector2.right, x1 - x0, Vector2.up, served, spare);
+                    walls.Add(Wall(block, new Vector2(x0, z1), Vector2.right, x1 - x0, Vector2.up));
                 if (z0 - blockZ > 3f)
-                    AddDumpsters(block, new Vector2(x0, z0), Vector2.right, x1 - x0, Vector2.down, served, spare);
+                    walls.Add(Wall(block, new Vector2(x0, z0), Vector2.right, x1 - x0, Vector2.down));
+            }
+            return walls;
+        }
+
+        private static InnerWall Wall(Vector2Int block, Vector2 start, Vector2 along, float length,
+                                      Vector2 outward)
+        {
+            return new InnerWall
+            {
+                Block = block, Start = start, Along = along, Length = length, Outward = outward
+            };
+        }
+
+        /// <summary>
+        /// Stands dumpsters against the walls that face an alley or a yard. Where
+        /// they go depends on the walls alone, so the city's own random sequence
+        /// is left untouched.
+        /// </summary>
+        private void GenerateDumpsters()
+        {
+            if (!Config.Dumpsters) return;
+
+            var served = new HashSet<Vector2Int>();
+            var spare = new Dictionary<Vector2Int, NeonDumpster>();
+            foreach (InnerWall wall in FindInnerWalls())
+            {
+                AddDumpsters(wall.Block, wall.Start, wall.Along, wall.Length, wall.Outward,
+                             served, spare);
             }
 
             // Every block with somewhere to put one gets at least one.
@@ -544,20 +616,129 @@ namespace NeonCity
         private void AddDumpster(NeonDumpster dumpster)
         {
             dumpsters.Add(dumpster);
-            blockDumpsters[BlockSlot(dumpster.Center)].Add(dumpster);
-            blockSlack = Mathf.Max(blockSlack, Overhang(dumpster.Center - dumpster.HalfSize,
-                                                        dumpster.Center + dumpster.HalfSize));
+            AddFootprint(dumpster.Center, dumpster.HalfSize);
+        }
+
+        /// <summary>
+        /// Stands one kiosk in every square of blocks, against the wall that
+        /// lies deepest inside its block. Like the dumpsters, where they go
+        /// depends on the walls alone.
+        /// </summary>
+        private void GenerateKiosks()
+        {
+            int side = 2 * BlocksPerSide;
+            int spacing = Mathf.Clamp(Config.KioskSpacing, 1, side);
+            int squares = (side + spacing - 1) / spacing;
+            var best = new NeonKiosk[squares * squares];
+            var bestScore = new float[squares * squares];
+            int homeSquare = SquareOf(HomeBlock, spacing, squares);
+            Vector2 home = BlockCentre(HomeBlock);
+
+            foreach (InnerWall wall in FindInnerWalls())
+            {
+                if (wall.Length < 2f * KioskCornerClearance) continue;
+
+                // As near the middle of the block as the wall comes, then step
+                // by step to either side until there is room.
+                Vector2 centre = BlockCentre(wall.Block);
+                float middle = Mathf.Clamp(Vector2.Dot(centre - wall.Start, wall.Along),
+                                           KioskCornerClearance, wall.Length - KioskCornerClearance);
+                NeonKiosk kiosk = null;
+                for (int step = 0; step < 9 && kiosk == null; step++)
+                {
+                    float t = middle + ((step & 1) == 0 ? 2f : -2f) * ((step + 1) / 2);
+                    if (t < KioskCornerClearance || t > wall.Length - KioskCornerClearance) continue;
+                    NeonKiosk candidate = KioskAt(wall, t);
+                    if (HasRoomForKiosk(candidate)) kiosk = candidate;
+                }
+                if (kiosk == null) continue;
+
+                // The further from every street the better. Only the square
+                // the game starts in takes the one nearest the start instead.
+                int square = SquareOf(wall.Block, spacing, squares);
+                Vector2 offset = kiosk.Center - centre;
+                float depth = 0.5f * BlockSpan - Mathf.Max(Mathf.Abs(offset.x), Mathf.Abs(offset.y));
+                float score = square == homeSquare ? -Vector2.Distance(kiosk.Center, home) : depth;
+                if (best[square] != null && score <= bestScore[square]) continue;
+                best[square] = kiosk;
+                bestScore[square] = score;
+            }
+
+            foreach (NeonKiosk kiosk in best)
+            {
+                if (kiosk == null) continue;
+                kiosks.Add(kiosk);
+                AddFootprint(kiosk.Center, kiosk.HalfSize);
+            }
+        }
+
+        private static int SquareOf(Vector2Int block, int spacing, int squares)
+        {
+            int i = Mathf.Clamp((block.x + BlocksPerSide) / spacing, 0, squares - 1);
+            int j = Mathf.Clamp((block.y + BlocksPerSide) / spacing, 0, squares - 1);
+            return j * squares + i;
+        }
+
+        private Vector2 BlockCentre(Vector2Int block)
+        {
+            float offset = BlockInset + 0.5f * BlockSpan;
+            return new Vector2(block.x * Config.BlockPitch + offset, block.y * Config.BlockPitch + offset);
+        }
+
+        private static NeonKiosk KioskAt(InnerWall wall, float t)
+        {
+            Vector2 along = wall.Along;
+            Vector2 outward = wall.Outward;
+            return new NeonKiosk
+            {
+                Center = wall.Start + along * t + outward * (KioskWallGap + 0.5f * KioskDepth),
+                Facing = outward,
+                HalfSize = new Vector2(
+                    0.5f * (Mathf.Abs(along.x) * KioskLength + Mathf.Abs(outward.x) * KioskDepth),
+                    0.5f * (Mathf.Abs(along.y) * KioskLength + Mathf.Abs(outward.y) * KioskDepth))
+            };
+        }
+
+        /// <summary>
+        /// A kiosk needs open ground in front of it and at both ends, and keeps
+        /// its distance from the dumpsters so that the alley stays passable.
+        /// </summary>
+        private bool HasRoomForKiosk(NeonKiosk kiosk)
+        {
+            Vector2 front = kiosk.Center + kiosk.Facing * (0.5f * KioskDepth + 1.1f);
+            if (!IsOffRoad(front) || IsInsideBuilding(new Vector3(front.x, 0f, front.y)))
+                return false;
+
+            Vector2 along = new Vector2(-kiosk.Facing.y, kiosk.Facing.x);
+            for (int end = -1; end <= 1; end++)
+            {
+                Vector2 point = kiosk.Center + along * (0.5f * KioskLength * end) + kiosk.Facing * 0.4f;
+                if (IsInsideBuilding(new Vector3(point.x, 0f, point.y))) return false;
+            }
+
+            foreach (NeonDumpster dumpster in dumpsters)
+            {
+                if ((dumpster.Center - kiosk.Center).sqrMagnitude <
+                    KioskDumpsterClearance * KioskDumpsterClearance) return false;
+            }
+            return true;
+        }
+
+        private void AddFootprint(Vector2 center, Vector2 halfSize)
+        {
+            blockProps[BlockSlot(center)].Add(new Footprint { Center = center, HalfSize = halfSize });
+            blockSlack = Mathf.Max(blockSlack, Overhang(center - halfSize, center + halfSize));
         }
 
         private void IndexBlocks()
         {
             int count = 4 * BlocksPerSide * BlocksPerSide;
             blockParts = new List<BuildingPart>[count];
-            blockDumpsters = new List<NeonDumpster>[count];
+            blockProps = new List<Footprint>[count];
             for (int i = 0; i < count; i++)
             {
                 blockParts[i] = new List<BuildingPart>(4);
-                blockDumpsters[i] = new List<NeonDumpster>(4);
+                blockProps[i] = new List<Footprint>(4);
             }
 
             foreach (BuildingPart part in parts)
@@ -721,7 +902,10 @@ namespace NeonCity
             return IsPointBlocked(position, false);
         }
 
-        /// <summary>Whether the player cannot stand here: a building or a dumpster is in the way.</summary>
+        /// <summary>
+        /// Whether the player cannot stand here: a building, a dumpster or a
+        /// kiosk is in the way.
+        /// </summary>
         public bool IsBlocked(Vector3 position)
         {
             return IsPointBlocked(position, true);
@@ -729,14 +913,14 @@ namespace NeonCity
 
         /// <summary>
         /// Whether someone on foot cannot walk the straight line from start to
-        /// end while keeping the margin clear of every wall and dumpster.
+        /// end while keeping the margin clear of every wall, dumpster and kiosk.
         /// </summary>
         public bool IsWalkBlocked(Vector2 start, Vector2 end, float margin)
         {
             return IsLineBlocked(start, end, margin, true);
         }
 
-        private bool IsPointBlocked(Vector3 position, bool dumpstersToo)
+        private bool IsPointBlocked(Vector3 position, bool propsToo)
         {
             // Half the width of whoever is asking.
             const float body = 0.4f;
@@ -758,12 +942,12 @@ namespace NeonCity
                             return true;
                         }
                     }
-                    if (!dumpstersToo) continue;
+                    if (!propsToo) continue;
 
-                    foreach (NeonDumpster dumpster in blockDumpsters[slot])
+                    foreach (Footprint prop in blockProps[slot])
                     {
-                        if (Mathf.Abs(position.x - dumpster.Center.x) <= dumpster.HalfSize.x + body &&
-                            Mathf.Abs(position.z - dumpster.Center.y) <= dumpster.HalfSize.y + body)
+                        if (Mathf.Abs(position.x - prop.Center.x) <= prop.HalfSize.x + body &&
+                            Mathf.Abs(position.z - prop.Center.y) <= prop.HalfSize.y + body)
                         {
                             return true;
                         }
@@ -773,7 +957,7 @@ namespace NeonCity
             return false;
         }
 
-        private bool IsLineBlocked(Vector2 start, Vector2 end, float margin, bool dumpstersToo)
+        private bool IsLineBlocked(Vector2 start, Vector2 end, float margin, bool propsToo)
         {
             Vector2 pad = new Vector2(margin, margin);
             BlockRun(Mathf.Min(start.x, end.x), Mathf.Max(start.x, end.x), margin, out int i0, out int i1);
@@ -790,13 +974,13 @@ namespace NeonCity
                         Vector2 boxMax = boxMin + new Vector2(part.Size.x, part.Size.z);
                         if (SegmentIntersectsBounds(start, end, boxMin - pad, boxMax + pad)) return true;
                     }
-                    if (!dumpstersToo) continue;
+                    if (!propsToo) continue;
 
-                    foreach (NeonDumpster dumpster in blockDumpsters[slot])
+                    foreach (Footprint prop in blockProps[slot])
                     {
                         if (SegmentIntersectsBounds(start, end,
-                                                    dumpster.Center - dumpster.HalfSize - pad,
-                                                    dumpster.Center + dumpster.HalfSize + pad))
+                                                    prop.Center - prop.HalfSize - pad,
+                                                    prop.Center + prop.HalfSize + pad))
                         {
                             return true;
                         }

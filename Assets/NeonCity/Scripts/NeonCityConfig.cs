@@ -74,6 +74,18 @@ namespace NeonCity
         [Range(1f, 12f)] public float TakeReach = 5.5f;
         [Range(0.05f, 1f)] public float TakeCooldown = 0.22f;
 
+        [Header("Economy")]
+        [Tooltip("Bricks the bag holds. A full bag has to be sold before the next take.")]
+        [Range(1, 500)] public int BagCapacity = 24;
+        [Tooltip("Credits a kiosk pays for a brick of each palette colour, the most common colour first.")]
+        public int[] BrickValues = { 1, 1, 2, 3, 4, 6 };
+        [Tooltip("Bricks from higher up pay more: every full band of this many metres adds a brick's value once more. 0 turns that off.")]
+        [Range(0f, 50f)] public float HeightBand = 10f;
+        [Tooltip("A bust costs the bricks in the bag. Credits are kept.")]
+        public bool BustTakesBag = true;
+        [Tooltip("One kiosk stands in every square of this many blocks a side.")]
+        [Range(1, 5)] public int KioskSpacing = 3;
+
         [Header("Patrol")]
         [Tooltip("How fast officers run, as a multiple of the player's run speed.")]
         [Range(0.8f, 1.5f)] public float OfficerSpeed = 1.1f;
