@@ -17,7 +17,7 @@ namespace NeonCity
     // from it: the game reads the mouse and asks ShopPointedAt what is there.
     public sealed partial class NeonCityHud
     {
-        private const string ShopFootKeys = "CLICK / 1 TO 4 BUY · F CLOSE";
+        private const string ShopFootKeys = "CLICK / 1 TO 5 BUY · F CLOSE";
         private const string ShopFootPaused = "GAME PAUSED";
         private const string ShopMaxed = "MAX LEVEL";
         private const string AffordDone = "EVERYTHING BOUGHT";
@@ -26,7 +26,8 @@ namespace NeonCity
         private static readonly string[] UpgradeBlurbs =
         {
             "MORE BRICKS PER TRIP", "LESS TIME BETWEEN TAKES",
-            "REACH FURTHER AND HIGHER", "QUIETER TAKES WHEN UNSEEN"
+            "REACH FURTHER AND HIGHER", "QUIETER TAKES WHEN UNSEEN",
+            "HIGHER BRICKS PAY MORE"
         };
         private static readonly string[] AffordText = AffordTable();
 
@@ -48,6 +49,7 @@ namespace NeonCity
         private const float ShopPanelWidth = ShopPad * 2f + CardWidth * NeonCityGame.UpgradeCount +
                                              CardGap * (NeonCityGame.UpgradeCount - 1);
         private const float ShopPanelHeight = CardsTop + CardHeight + 58f;
+        private const float ShopRoom = 16f;             // kept free around the panel
         private const float PromptOpenTime = 0.12f;
         private const float ShopFlashTime = 0.5f;
         private const float ShopPopTime = 0.35f;
@@ -75,6 +77,8 @@ namespace NeonCity
 
         // The shop.
         private VisualElement shopLayer;
+        private Plate shopPanel;
+        private float shopFit = 1f;
         private Fader shopFade;
         private float shopShow;
         private bool shopShown;
@@ -139,7 +143,8 @@ namespace NeonCity
                 case NeonUpgrade.Bag: return Pink;
                 case NeonUpgrade.Scanner: return Cyan;
                 case NeonUpgrade.Reach: return new Color32(0x3D, 0xFF, 0xA0, 0xFF);
-                default: return new Color32(0xB4, 0x7C, 0xFF, 0xFF);
+                case NeonUpgrade.Silencer: return new Color32(0xB4, 0x7C, 0xFF, 0xFF);
+                default: return Lime;
             }
         }
 
@@ -200,6 +205,7 @@ namespace NeonCity
             panel.style.width = ShopPanelWidth;
             panel.style.height = ShopPanelHeight;
             shopLayer.Add(panel);
+            shopPanel = panel;
 
             Scanlines lines = Track(new Scanlines { Tint = WithAlpha(Ink, LightAlpha(0.07f)) });
             Place(lines, 2f, 2f, ShopPanelWidth - 4f, ShopPanelHeight - 4f);
@@ -342,6 +348,21 @@ namespace NeonCity
             shopNote.style.top = foot + 27f;
         }
 
+        /// <summary>
+        /// On a small window, or with a large HUD, the cards do not all fit
+        /// beside each other. The whole panel is drawn smaller then.
+        /// </summary>
+        private void FitShop()
+        {
+            if (shopPanel == null || hudTexture == null) return;
+            float fit = Mathf.Min(1f, Mathf.Min(
+                (hudTexture.width / panelScale - 2f * ShopRoom) / ShopPanelWidth,
+                (hudTexture.height / panelScale - 2f * ShopRoom) / ShopPanelHeight));
+            if (Mathf.Approximately(fit, shopFit)) return;
+            shopFit = fit;
+            shopPanel.style.scale = new Scale(new Vector3(fit, fit, 1f));
+        }
+
         // ---- Per-frame update --------------------------------------------
 
         private void RefreshKioskPrompt(float deltaTime, NeonGameMode mode, bool snap)
@@ -438,11 +459,11 @@ namespace NeonCity
                 {
                     shopLevels[i] = level;
                     int top = game.UpgradeMaxLevel(upgrade);
-                    string current = UpgradeText(upgrade, game.UpgradeValue(upgrade));
+                    float current = game.UpgradeValue(upgrade);
                     shopEffects[i].text = price < 0
-                        ? current + UpgradeUnits[i]
-                        : current + " > " + UpgradeText(upgrade, game.UpgradeValueAt(upgrade, level + 1)) +
-                          UpgradeUnits[i];
+                        ? UpgradeAmount(upgrade, current)
+                        : UpgradeText(upgrade, current) + " > " +
+                          UpgradeAmount(upgrade, game.UpgradeValueAt(upgrade, level + 1));
                     shopLevelLabels[i].text = "LEVEL " + level + " / " + top;
                     shopPips[i].Set(level, top);
                     // The price went up with the level.
@@ -619,7 +640,7 @@ namespace NeonCity
             {
                 // The whole foot of a card answers, the strip under a price included.
                 Rect foot = shopBuyBars[i].worldBound;
-                foot.height = FootHeight;
+                foot.height = FootHeight * shopFit;
                 if (foot.Contains(point)) return i;
             }
             return shopCloseBox.worldBound.Contains(point) ? NeonCityGame.ShopClose : NeonCityGame.ShopNothing;
@@ -634,8 +655,18 @@ namespace NeonCity
                 case NeonUpgrade.Bag: return Mathf.RoundToInt(value).ToString(plain);
                 case NeonUpgrade.Scanner: return value.ToString("0.00", plain);
                 case NeonUpgrade.Reach: return value.ToString("0.0", plain);
-                default: return "+" + value.ToString("0.0", plain);
+                case NeonUpgrade.Silencer: return "+" + value.ToString("0.0", plain);
+                // Nothing until the first one is bought.
+                default: return value > 0f ? value.ToString("0.#", plain) : "NONE";
             }
+        }
+
+        /// <summary>The same with its unit, as in "6.5 M".</summary>
+        private static string UpgradeAmount(NeonUpgrade upgrade, float value)
+        {
+            string text = UpgradeText(upgrade, value);
+            bool nothing = upgrade == NeonUpgrade.Ladder && value <= 0f;
+            return nothing ? text : text + UpgradeUnits[(int)upgrade];
         }
 
         // ---- Drawn elements ----------------------------------------------
@@ -1235,7 +1266,7 @@ namespace NeonCity
         }
 
         /// <summary>
-        /// The four items. In every one +X is its length, +Y is up, and a
+        /// The items. In every one +X is its length, +Y is up, and a
         /// piece is attached to the one before it, so that the painting order
         /// follows from how the thing is put together.
         /// </summary>
@@ -1254,7 +1285,7 @@ namespace NeonCity
             public static IconModel Get(int upgrade)
             {
                 if (models == null)
-                    models = new[] { Bag(), Scanner(), Reach(), Silencer() };
+                    models = new[] { Bag(), Scanner(), Reach(), Silencer(), Ladder() };
                 return models[Mathf.Clamp(upgrade, 0, models.Length - 1)];
             }
 
@@ -1383,6 +1414,45 @@ namespace NeonCity
                 piece = b.Loft(piece, Body, IconBuilder.Ring(-0.52f, rib, rib), IconBuilder.Ring(-0.68f, rib, rib));
                 b.Loft(piece, Accent, IconBuilder.Ring(-0.68f, 0.13f, 0.13f), IconBuilder.Ring(-0.98f, 0.13f, 0.13f));
                 return b.Build(-30f);
+            }
+
+            /// <summary>A ladder, leaning as it would against a wall: two rails, the rungs between them, lit ends.</summary>
+            private static IconModel Ladder()
+            {
+                IconBuilder b = new IconBuilder();
+                b.Frame = Matrix4x4.Rotate(Quaternion.Euler(0f, 0f, 60f));
+                const float gap = 0.4f;         // from the middle of the ladder to the middle of a rail
+                const float rail = 0.06f;       // half the thickness of a rail
+                const float inner = gap - rail;
+                const float end = 0.92f;
+
+                // The second rail and the rungs are both attached across the
+                // inner face of that rail. Seen from either side that puts the
+                // rungs between the two rails.
+                int near = b.Box(-1, Body, P(-end, -rail, gap - rail), P(end, rail, gap + rail), X);
+                int far = b.Loft(near, Body,
+                    IconBuilder.Rect(P(-end, 0f, -gap), Y, Z, rail, rail),
+                    IconBuilder.Rect(P(end, 0f, -gap), Y, Z, rail, rail),
+                    P(0f, 0f, -inner), -Z);
+                for (int i = 0; i < 5; i++)
+                {
+                    float x = -0.64f + 0.32f * i;
+                    b.Loft(far, Body,
+                        IconBuilder.Rect(P(x, 0f, -inner), X, Y, 0.045f, 0.04f),
+                        IconBuilder.Rect(P(x, 0f, inner), X, Y, 0.045f, 0.04f),
+                        P(0f, 0f, -inner), Z);
+                }
+
+                // Lamps on the top ends, and feet.
+                foreach (int piece in new[] { near, far })
+                {
+                    float z = piece == near ? gap : -gap;
+                    b.Box(piece, Accent, P(end, -rail - 0.015f, z - rail - 0.015f),
+                          P(end + 0.08f, rail + 0.015f, z + rail + 0.015f), X);
+                    b.Box(piece, Accent, P(-end - 0.06f, -rail - 0.02f, z - rail - 0.02f),
+                          P(-end, rail + 0.02f, z + rail + 0.02f), -X);
+                }
+                return b.Build(58f);
             }
         }
 

@@ -110,6 +110,10 @@ namespace NeonCity
         private const string HintHidden = "E CLIMB OUT · MOUSE LOOK";
         private const string HintFull = "BAG FULL · SELL IT AT A KIOSK IN THE ALLEYS";
         private const string HintKiosk = "CLICK / E SELL THE BAG · F UPGRADES";
+        private const string HintCalmLadder = "WASD MOVE · SHIFT RUN · CLICK / E TAKE BRICK · Q LADDER · TAB INVENTORY";
+        private const string HintLadder = "W / S CLIMB · SHIFT FASTER · Q SLIDE DOWN · CLICK / E TAKE BRICK";
+        private const string HintNoLadder = "NO LADDER YET · A KIOSK IN THE ALLEYS SELLS ONE";
+        private const string HintNoWall = "NO PLACE FOR THE LADDER HERE · FACE A WALL UP CLOSE";
         private const string BustedPlain = "SOMEBODY SAW. RESETTING SUSPICION…";
         private const string StartFresh = "CLICK TO PLAY";
         private const string StartSaved = "CLICK TO CONTINUE";
@@ -133,11 +137,17 @@ namespace NeonCity
         // In the order of NeonHuntState, without None.
         private static readonly string[] HuntText =
             { HuntInbound, HuntTracking, HuntSpotted, HuntSearching };
-        private static readonly string[] HintText = { HintCalm, HintHunted, HintHidden, HintFull, HintKiosk };
+        private static readonly string[] HintText =
+        {
+            HintCalm, HintHunted, HintHidden, HintFull, HintKiosk,
+            HintCalmLadder, HintLadder, HintNoLadder, HintNoWall
+        };
+        // A brick from higher up pays this many times its price.
+        private static readonly string[] TakeText = Table(33, LabelTake + " · ×", "D0", "");
 
         // In the order of NeonUpgrade.
-        private static readonly string[] UpgradeNames = { "BAG", "SCANNER", "REACH", "SILENCER" };
-        private static readonly string[] UpgradeUnits = { " BRICKS", " S", " M", " %" };
+        private static readonly string[] UpgradeNames = { "BAG", "SCANNER", "REACH", "SILENCER", "LADDER" };
+        private static readonly string[] UpgradeUnits = { " BRICKS", " S", " M", " %", " M" };
         private static readonly string[][] HuntScramble = ScrambleTable(HuntText);
 
         private NeonCityConfig config;
@@ -326,7 +336,8 @@ namespace NeonCity
         private Label sectionLabel;
         private Label sectionValue;
         private Label pausedLabel;
-        private Label inventoryUpgrades;
+        private const int UpgradesPerLine = 3;
+        private readonly Label[] inventoryUpgrades = new Label[2];
         private bool inventoryShown;
         private float inventoryShow;
 
@@ -701,6 +712,7 @@ namespace NeonCity
             float thin = Mathf.Max(1f, Mathf.Round(panelScale)) / panelScale;
             foreach (VisualElement hairline in hairlines)
                 hairline.style.height = thin;
+            FitShop();
             RepaintDrawn();
         }
 
@@ -799,6 +811,7 @@ namespace NeonCity
             BuildHint();
             BuildCrosshair();
             BuildKioskPrompt();
+            BuildLadder();
         }
 
         private void BuildSuspicion()
@@ -1173,12 +1186,16 @@ namespace NeonCity
             sectionValue.style.right = pad;
             sectionValue.style.top = 356f;
 
+            // On two lines: on one they would run into their label.
             Label upgradesLabel = Text(panel, monoMedium, 11f, Muted, 3.3f, "UPGRADES");
             Place(upgradesLabel, pad, 393f);
-            inventoryUpgrades = Text(panel, monoMedium, 11f, Ink, 1.1f, "");
-            inventoryUpgrades.style.position = Position.Absolute;
-            inventoryUpgrades.style.right = pad;
-            inventoryUpgrades.style.top = 393f;
+            for (int i = 0; i < inventoryUpgrades.Length; i++)
+            {
+                inventoryUpgrades[i] = Text(panel, monoMedium, 11f, Ink, 1.1f, "");
+                inventoryUpgrades[i].style.position = Position.Absolute;
+                inventoryUpgrades[i].style.right = pad;
+                inventoryUpgrades[i].style.top = 393f + 18f * i;
+            }
         }
 
         // ---- Per-frame update --------------------------------------------
@@ -1325,6 +1342,7 @@ namespace NeonCity
             RefreshHunt(now, deltaTime, snap);
             RefreshCrosshair(now, deltaTime, mode, snap);
             RefreshKioskPrompt(deltaTime, mode, snap);
+            RefreshLadder(now, deltaTime, mode, snap);
             RefreshHint(now, snap);
         }
 
@@ -1685,10 +1703,13 @@ namespace NeonCity
             bool labelled = canTake || canHide || atKiosk;
             if (labelled)
             {
+                // From the second pay band up, the label says what the height is worth.
+                int pays = canTake ? game.TargetPayFactor : 1;
                 string label = canHide ? LabelHide
                     : canSell ? SellLabel()
                     : atKiosk ? (game.KioskOpen ? LabelEmpty : LabelClosed)
                     : full ? LabelFull
+                    : pays > 1 ? TakeText[Mathf.Min(pays, TakeText.Length - 1)]
                     : LabelTake;
                 if (!ReferenceEquals(takeLabel.text, label)) takeLabel.text = label;
 
@@ -1739,10 +1760,17 @@ namespace NeonCity
 
         private void RefreshHint(float now, bool snap)
         {
+            // On the ladder its keys come first, whatever else goes on: Q is
+            // the quick way down. A Q that found no place says why for a
+            // while, or until there is one.
+            bool refused = now - game.LastLadderRefusalTime < LadderRefusalTime && !game.CanSetLadder;
             int hint = game.Hidden ? 2
+                : game.OnLadder ? 6
+                : refused ? (game.LastLadderRefusal == NeonLadderRefusal.NoLadder ? 7 : 8)
                 : game.Hunted ? 1
                 : game.AimingAtKiosk ? 4
                 : game.BagFull ? 3
+                : game.HasLadder ? 5
                 : 0;
             if (hint != shownHint || snap)
             {
@@ -1815,15 +1843,23 @@ namespace NeonCity
             pausedLabel.style.color = game.SaveBroken ? Amber : Muted;
 
             var upgrades = new System.Text.StringBuilder();
-            for (int i = 0; i < UpgradeNames.Length; i++)
+            for (int line = 0; line < inventoryUpgrades.Length; line++)
             {
-                NeonUpgrade upgrade = (NeonUpgrade)i;
-                if (i > 0) upgrades.Append(" · ");
-                upgrades.Append(UpgradeNames[i]).Append(' ')
-                        .Append(UpgradeText(upgrade, game.UpgradeValue(upgrade)))
-                        .Append(UpgradeUnits[i]);
+                upgrades.Clear();
+                int first = line * UpgradesPerLine;
+                // Whatever does not fit the lines there are goes on the last one.
+                int end = line == inventoryUpgrades.Length - 1
+                    ? UpgradeNames.Length
+                    : Mathf.Min(first + UpgradesPerLine, UpgradeNames.Length);
+                for (int i = first; i < end; i++)
+                {
+                    NeonUpgrade upgrade = (NeonUpgrade)i;
+                    if (i > first) upgrades.Append(" · ");
+                    upgrades.Append(UpgradeNames[i]).Append(' ')
+                            .Append(UpgradeAmount(upgrade, game.UpgradeValue(upgrade)));
+                }
+                inventoryUpgrades[line].text = upgrades.ToString();
             }
-            inventoryUpgrades.text = upgrades.ToString();
 
             Vector4[] palette = world.Palette;
             IReadOnlyList<int> byColor = game.BagByColor;

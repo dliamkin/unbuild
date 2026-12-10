@@ -203,13 +203,16 @@ namespace NeonCity
         private bool signsBuilt;
         private bool beaconsBuilt;
 
+        // The box round every sign placed. The signs keep clear of each other
+        // by it, and it is kept afterwards for what else has to: see ClearHeight.
+        private List<Bounds> occupied;
+
         // Only alive while the city is being dressed.
         private IReadOnlyList<BuildingPart> parts;
         private Vector4[] palette;
         private List<SignInstance> solids;
         private List<SignInstance> glows;
         private List<NeonLight> signLights;
-        private List<Bounds> occupied;
         private readonly Face[] faces = new Face[4];
         private float pitch;
         private float halfStreet;
@@ -276,6 +279,28 @@ namespace NeonCity
             if (config.Signs) BuildSigns();
             else PublishGlowMap(null);
             if (config.Beacons) BuildBeacons();
+        }
+
+        /// <summary>
+        /// The underside of the lowest sign over a patch of ground, which is
+        /// given by two opposite corners in x and z. Infinity where nothing
+        /// hangs, and while the signs are switched off. A sign is as large
+        /// here as the box round it, which for one on a corner is too large.
+        /// </summary>
+        public float ClearHeight(Vector2 min, Vector2 max)
+        {
+            float clear = float.PositiveInfinity;
+            if (occupied == null || !config.Signs) return clear;
+
+            for (int i = 0; i < occupied.Count; i++)
+            {
+                Bounds box = occupied[i];
+                Vector3 low = box.min;
+                Vector3 high = box.max;
+                if (low.x < max.x && high.x > min.x && low.z < max.y && high.z > min.y)
+                    clear = Mathf.Min(clear, low.y);
+            }
+            return clear;
         }
 
         private void OnDestroy()
@@ -382,7 +407,6 @@ namespace NeonCity
             }
 
             signLights = null;
-            occupied = null;
             EndBuild();
         }
 

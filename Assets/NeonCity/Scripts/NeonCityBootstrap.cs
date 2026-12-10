@@ -57,7 +57,7 @@ namespace NeonCity
             signs.Initialize(config, world, lights, atmosphere, mainCamera, assets.SignShader);
 
             game = gameObject.AddComponent<NeonCityGame>();
-            game.Initialize(config, world, this, lights, mainCamera);
+            game.Initialize(config, world, signs, this, lights, mainCamera);
 
             NeonCityDematerializer dematerializer = gameObject.AddComponent<NeonCityDematerializer>();
             dematerializer.Initialize(config, world, lights, game, mainCamera,

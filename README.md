@@ -30,7 +30,9 @@ The scene holds a single bootstrap object. The city, camera, post-processing and
 | E at a dumpster | Climb in to hide. E again climbs out |
 | Left click or E at a kiosk | Sell everything in the bag |
 | F at a kiosk | Open the kiosk's shop. F, Escape or a click on its cross closes it |
-| Click a price in the shop, or 1 to 4 | Buy that upgrade |
+| Click a price in the shop, or 1 to 5 | Buy that upgrade |
+| Q at a wall | Stand the ladder against it and get on. Q on the ladder slides down |
+| W and S on the ladder | Climb up and down. Shift is faster |
 | Tab | Inventory: the bag, what it is worth, your credits and your upgrades |
 | Hold Delete on the title screen | Wipe the saved game and start over |
 
@@ -70,7 +72,7 @@ Credits buy upgrades, at the same kiosks.
 
 ## Upgrades
 
-Look at an open kiosk and a prompt beside the crosshair says how many upgrades your credits cover. Press F and the kiosk's shop opens over the paused game. It has a card for each of the four upgrades: a picture of the item, its level, what the next level makes it, and the price. The mouse is a pointer while the shop is open. Click the price on a card to buy it, or press the card's number. F, Escape or the cross in the corner leaves, and the mouse looks around again.
+Look at an open kiosk and a prompt beside the crosshair says how many upgrades your credits cover. Press F and the kiosk's shop opens over the paused game. It has a card for each of the five upgrades: a picture of the item, its level, what the next level makes it, and the price. The mouse is a pointer while the shop is open. Click the price on a card to buy it, or press the card's number. F, Escape or the cross in the corner leaves, and the mouse looks around again.
 
 An item you can afford is lit and turns on its stand, and its button says what buying it would leave you. One you cannot afford is dimmed and stands still. An orange strip under its price says how many credits are still to go, with a meter of how far you have come.
 
@@ -80,14 +82,29 @@ An item you can afford is lit and turns on its stand, and its button says what b
 | Scanner | Less time between takes: from 0.22 s down to 0.09 s. Hold the button and the tool keeps taking at that rate. |
 | Reach | The tool reaches further: from 5.5 m up to 12 m. From 8.5 m on it gets at bricks above 10 m, which pay double. |
 | Silencer | A take nobody sees raises suspicion less: from 2 down to 0.6. A take somebody sees counts as before. |
+| Ladder | A way up the wall: 4 m of it at first, 30 m at the most. You start without one. |
 
 Every level costs more than the last. Upgrades are kept for good. A bust does not touch them, and they are part of the saved game, so wiping the saved game resets them.
 
 | Setting | Effect |
 | --- | --- |
-| Bag Upgrades, Scanner Upgrades, Reach Upgrades, Silencer Upgrades | The levels a kiosk sells, in order: the value after each purchase and its price. An empty list leaves that upgrade at its starting value. |
-| Bag Capacity, Take Cooldown, Take Reach, Take Suspicion | The starting values, before any upgrade. |
+| Bag Upgrades, Scanner Upgrades, Reach Upgrades, Silencer Upgrades, Ladder Upgrades | The levels a kiosk sells, in order: the value after each purchase and its price. An empty list leaves that upgrade at its starting value. |
+| Bag Capacity, Take Cooldown, Take Reach, Take Suspicion | The starting values, before any upgrade. There is no ladder before the first one is bought. |
 | Shop Spin Time | Seconds an item you can afford takes to turn once in the shop. 1.6 by default. |
+
+## The ladder
+
+Bricks from higher up pay more, and the tool only reaches so far. The ladder gets you up there. Face a wall from close by and a prompt beside the crosshair says how high the ladder goes at that spot. Q stands it against the wall and puts you on it.
+
+On the ladder W and S climb, and Shift climbs half as fast again. The tool works as it does in the street, and its label says how many times over the brick under the crosshair pays. A plate under the bag shows how high you stand. Q slides down. At the foot, a step back or aside takes you off, and the ladder comes along by itself.
+
+The ladder ends where the wall does, or under a sign that hangs in its way. A few steps along the wall usually get you past the sign.
+
+Nobody is safe up there. Citizens see you as they do in the street, and an officer who reaches the foot of the ladder has caught you, however high you stand. Coming down takes time, so mind how far up you go while there are eyes about.
+
+| Setting | Effect |
+| --- | --- |
+| Climb Speed | Metres a second up and down the ladder. 2.4 by default. |
 
 ## Saving
 
@@ -114,7 +131,7 @@ Everything is adjustable on `Assets/NeonCity/NeonCityConfig.asset`. The switches
 | Rain, Rain Intensity, Wetness | Turn the rain off or dry the streets out. Wetness 0 with Rain off gives a clear night. |
 | Reflections, Reflection Scale, Reflection Strength | The street mirror. It is the most expensive effect, so turn it off first on slow hardware. |
 | Surface Light, Local Lights | How much walls and street pick up light from signs, strobes and the take effect. Surface Light 0 returns the original pure black look. |
-| Signs, Sign Density, Sign Brightness, Beacons, Traffic | City dressing. |
+| Signs, Sign Density, Sign Brightness, Beacons, Traffic | City dressing. With Signs off, only the top of the wall stops the ladder. |
 | Take Effect, Take Effect Duration | The particle effect when a brick is taken. |
 | Hud Glow, Hud Scale | HUD bloom and size. |
 
