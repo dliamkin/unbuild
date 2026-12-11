@@ -1,7 +1,8 @@
 // Buildings. Near parts are drawn brick by brick, far parts as one box each on
 // which the same brick pattern is rebuilt analytically, so both look alike
 // where they meet. Faces are dark lit masonry, the outlines are its glowing
-// mortar, and a few bricks are lit glass.
+// mortar, and a few bricks are lit glass. Where a brick has been taken, the
+// box behind the wall shows what stands there: see NeonInterior.hlsl.
 Shader "NeonCity/OutlineBox"
 {
     SubShader
@@ -21,6 +22,7 @@ Shader "NeonCity/OutlineBox"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "NeonCommon.hlsl"
+            #include "NeonInterior.hlsl"
 
             struct InstanceData
             {
@@ -194,11 +196,12 @@ Shader "NeonCity/OutlineBox"
 
             // Light coming out of a glass brick.
             // h: the brick's identity. style: the part's, shared by all its windows.
+            // lampLight: the light of the room the window belongs to.
             // t, s: position on the brick's face, t along the wall (0..len), s up (0..1).
             // footprint: size of a pixel along t and s. view: direction to the eye
             // as (along t, up, out of the wall). glass: how much of the pixel is pane.
-            float3 WindowLight(uint h, uint style, float t, float s, float len, float2 footprint,
-                               float3 view, float3 accent, out float glass)
+            float3 WindowLight(uint h, uint style, NeonRoomLamp lampLight, float t, float s, float len,
+                               float2 footprint, float3 view, out float glass)
             {
                 float pixel = max(footprint.x, footprint.y);
                 float soft = max(pixel, 0.004);
@@ -220,34 +223,15 @@ Shader "NeonCity/OutlineBox"
                 }
                 glass = saturate(coverT) * saturate(coverS);
 
+                // How bright the window is, and in what colour, is the room's
+                // affair: all the windows of a room are lit or dark together.
+                // What hangs in the window is the brick's own.
                 uint v = NeonHash(h ^ 0x5bd1e995u);
                 uint w = NeonHash(v);
-                float family = NeonByte(v, 0);
-                float tone = NeonByte(v, 1);
-                float level = NeonByte(v, 2);
-                float life = NeonByte(v, 3);
-
-                // Sodium to warm white, cool white, the building's second hue,
-                // and the odd screen left on.
-                float3 warm = lerp(float3(1.0, 0.50, 0.16), float3(1.0, 0.74, 0.42), tone);
-                float3 cool = lerp(float3(0.55, 0.78, 1.0), float3(0.90, 0.95, 1.0), tone);
-                float3 hue = lerp(accent, float3(1.0, 1.0, 1.0), 0.15 + 0.25 * tone);
-                float3 screen = float3(0.35, 0.55, 1.0);
-                float3 color = family < 0.42 ? warm
-                             : (family < 0.70 ? cool : (family < 0.90 ? hue : screen));
-
-                // Bright enough for the lamp's pool of light to bloom, never so
-                // bright that a whole pane burns out to white.
-                float power = 0.40 + 0.75 * level * level;
-                float phase = 6.2832 * tone;
-                // Screens waver, a few lamps breathe, a few rooms are dark. All of
-                // it well under 1 Hz.
-                if (family >= 0.90)
-                    power *= 0.62 + 0.24 * sin(_NeonTime * 1.7 + phase) +
-                             0.14 * sin(_NeonTime * 4.1 + 2.0 * phase);
-                if (life > 0.95)
-                    power *= 0.70 + 0.30 * sin(_NeonTime * (1.2 + 2.0 * level) + phase);
-                if (life < 0.16) power = 0.02;
+                float3 color = lampLight.color;
+                float power = lampLight.power;
+                float phase = 6.2832 * NeonByte(v, 1);
+                float hung = NeonByte(v, 3);
 
                 // The brick is a shallow lit box behind the glass. Follow the view
                 // ray to the surface it reaches, so the room shifts as you walk past.
@@ -277,7 +261,7 @@ Shader "NeonCity/OutlineBox"
                                 saturate((extent.y - hit.y) / soft + 0.5) *
                                 saturate(1.0 - 30.0 * toBack);
 
-                if (life >= 0.16 && life < 0.50)
+                if (hung < 0.40)
                 {
                     // Slatted blinds, let all the way down or stopped part of the way.
                     const float count = 11.0;
@@ -289,7 +273,7 @@ Shader "NeonCity/OutlineBox"
                     float rail = Coverage(s, footprint.y, hem - 0.02, hem + 0.02) * step(0.01, hem);
                     inside *= lerp(1.0, slats, drawn) * (1.0 - 0.7 * rail);
                 }
-                else if (life >= 0.50 && life < 0.64)
+                else if (hung < 0.57)
                 {
                     // Curtains: cloth hanging in folds, lit from behind and brightest
                     // in front of the lamp. Some are drawn only part of the way across.
@@ -351,6 +335,9 @@ Shader "NeonCity/OutlineBox"
                 uint h = input.hash;
                 bool glassBrick = input.flags.z > 0.5;
                 float3 border = float3(1e4, 1e4, 1e4);  // distance to the brick's own edges
+                // The middle of the brick's face: metres along the wall from the
+                // part's corner, and above the part's base.
+                float2 brickMiddle = float2(0.0, 0.0);
                 if (lodMode)
                 {
                     partPosition = q;
@@ -362,6 +349,8 @@ Shader "NeonCity/OutlineBox"
                         s = q.y - (float)brick.y;
                         h = NeonHash3((int3)floor(input.boxMin + 0.5) + brick);
                         glassBrick = NeonBrickIsWindow(h);
+                        brickMiddle = float2((alongZ ? (float)brick.z : (float)brick.x) + 0.5 * len,
+                                             (float)brick.y + 0.5);
                     }
                 }
                 else
@@ -372,7 +361,13 @@ Shader "NeonCity/OutlineBox"
                     s = q.y;
                     len = alongZ ? size.z : size.x;
                     if (!core) border = min(q, size - q) + nAbs * 1e4;
+                    float3 middle = input.boxMin + 0.5 * size - _BuildingMin;
+                    brickMiddle = float2(alongZ ? middle.z : middle.x, middle.y);
                 }
+                float3 partMin = lodMode ? input.boxMin : _BuildingMin;
+                // Which of the part's four walls, and how long the box behind it is.
+                int side = (alongZ ? 2 : 0) + (N.x + N.z > 0.0 ? 1 : 0);
+                float faceLength = (alongZ ? partSize.z : partSize.x) - 2.0;
                 float3 brickColor = glassBrick ? input.accentColor : input.partColor;
 
                 // ---- Lines -----------------------------------------------------
@@ -422,16 +417,28 @@ Shader "NeonCity/OutlineBox"
                     if (glassBrick)
                     {
                         float3 view = float3(dot(V, tangent), V.y, dot(V, N));
-                        float3 partMin = lodMode ? input.boxMin : _BuildingMin;
                         uint style = NeonHash3((int3)floor(partMin + 0.5));
-                        windowLight += WindowLight(h, style, t, s, len, footprint, view,
-                                                   input.accentColor, glass) * resolved;
+                        // The window belongs to the room behind the middle of its brick.
+                        NeonBay bay = NeonBayAt(brickMiddle.x - 1.0, brickMiddle.y, faceLength,
+                                                partSize.y, partMin.y < 0.5);
+                        NeonRoomLamp lampLight = NeonRoomLight(NeonRoomHash(partMin, bay.cell, side),
+                                                               input.accentColor);
+                        windowLight += WindowLight(h, style, lampLight, t, s, len, footprint, view,
+                                                   glass) * resolved;
                     }
                 }
 
+                // How much of what is behind the bricks shows: all of it near by,
+                // none of it far away. There the back of a hole is dark masonry.
+                float interiors = 0.0;
+                if (!lodMode && _NeonInteriors > 0.5)
+                    interiors = 1.0 - smoothstep(NeonInteriorNear, NeonInteriorFar,
+                                                 distance(P, _NeonViewerPos));
+                float behind = core && wall ? interiors : 0.0;
+
                 // ---- Masonry ---------------------------------------------------
                 float3 surface = 0.0;
-                if (_NeonSurface > 0.0)
+                if (_NeonSurface > 0.0 && behind < 1.0)
                 {
                     // Every brick is a little lighter or darker, warmer or cooler
                     // than the next, until bricks are too small to tell apart.
@@ -520,6 +527,33 @@ Shader "NeonCity/OutlineBox"
                 }
 
                 neon = neon * _NeonGain + windowLight * _NeonWindowGlow;
+
+                // ---- Behind the bricks -----------------------------------------
+                // Its lines glow as the building's edges do, its lamps are as
+                // bright as the windows, and its surfaces pick up the glow of
+                // the wall as the masonry does.
+                float3 gains = float3(_NeonGain * farCurve, _NeonWindowGlow, _NeonGain * _NeonSurface);
+                if (behind > 0.0)
+                {
+                    // The back of a hole is an opening. Follow the view ray
+                    // through it: x along the wall, y up, z into the building.
+                    float3 view = float3(dot(V, tangent), V.y, dot(V, N));
+                    float3 ray = normalize(float3(-view.x, -view.y, max(view.z, 0.05)));
+                    float along = (alongZ ? partPosition.z : partPosition.x) - 1.0;
+                    float deep = (alongZ ? partSize.x : partSize.z) - 2.0;
+                    float3 inner = NeonBehindBricks(float2(along, partPosition.y),
+                                                    float2(faceLength, partSize.y), deep, ray,
+                                                    partMin, side, input.partColor, input.accentColor,
+                                                    distance(_WorldSpaceCameraPos, P), pixel, gains);
+                    surface *= 1.0 - behind;
+                    neon += inner * behind;
+                }
+                else if (interiors > 0.0 && !core && outer < 0.5)
+                {
+                    // Its light also falls on the sides of the hole.
+                    neon += NeonHoleSpill(partPosition, partSize, partMin, input.partColor,
+                                          input.accentColor, depth, gains) * interiors;
+                }
 
                 NeonFog fog = NeonFogEval(P);
                 return float4(NeonApplyFog(fog, surface, neon), 1.0);

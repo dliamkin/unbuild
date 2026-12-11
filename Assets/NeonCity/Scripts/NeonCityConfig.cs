@@ -32,6 +32,8 @@ namespace NeonCity
         [Range(0f, 2f)] public float SurfaceLight = 1f;
         [Tooltip("Brightness of the lit glass bricks that read as windows.")]
         [Range(0f, 3f)] public float WindowGlow = 1f;
+        [Tooltip("What shows where a brick was taken: the frame at street level, rooms above it. Off leaves the back of a hole dark.")]
+        public bool Interiors = true;
         [Tooltip("Coloured light from signs, strobes and the take effect on nearby surfaces.")]
         public bool LocalLights = true;
         [Range(20f, 150f)] public float LightViewDistance = 70f;
