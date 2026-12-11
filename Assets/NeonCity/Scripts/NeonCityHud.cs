@@ -32,6 +32,8 @@ namespace NeonCity
         private const float PlateWidth = 272f;
         private const float PlateHeight = 118f;
         private const float PlateChamfer = 6f;
+        private const float HuntPlateHeight = 82f;
+        private const float HuntPlateShort = 62f;     // without the row of the lock
         private const float DigitCell = 26f;          // one Oxanium digit at 44
 
         // ---- Motion, in seconds.
@@ -95,11 +97,13 @@ namespace NeonCity
         private const string HuntTracking = "ON YOUR TRAIL";
         private const string HuntSpotted = "SPOTTED";
         private const string HuntSearching = "SEARCHING";
+        private const string HuntLeaving = "PATROL LEAVING";
         private const string SubInbound = "GET OFF THE STREET";
         private const string SubTracking = "BREAK AWAY OR HIDE";
         private const string SubHidden = "KEEP STILL";
         private const string SubSpotted = "BREAK LINE OF SIGHT";
         private const string SubFound = "THEY SAW YOU CLIMB IN";
+        private const string SubLeaving = "STAY OUT OF SIGHT UNTIL THEY ARE GONE";
         private const string LabelTake = "TAKE";
         private const string LabelHide = "HIDE";
         private const string LabelFull = "BAG FULL";
@@ -134,9 +138,10 @@ namespace NeonCity
         private static readonly string[] StatusText =
             { StatusUnnoticed, StatusOff, StatusRumors, StatusReported };
         private static readonly string[][] StatusScramble = ScrambleTable(StatusText);
-        // In the order of NeonHuntState, without None.
+        // In the order of NeonHuntState, without None. The last one is for
+        // the patrol on its way off, once the hunt is over.
         private static readonly string[] HuntText =
-            { HuntInbound, HuntTracking, HuntSpotted, HuntSearching };
+            { HuntInbound, HuntTracking, HuntSpotted, HuntSearching, HuntLeaving };
         private static readonly string[] HintText =
         {
             HintCalm, HintHunted, HintHidden, HintFull, HintKiosk,
@@ -306,6 +311,7 @@ namespace NeonCity
         private NeonHuntState shownHuntState;
         private bool shownFound;
         private bool shownHidden;
+        private bool shownLeaving;
         private int shownLock = -1;
         private float shownLockPulse = -1f;
 
@@ -988,7 +994,7 @@ namespace NeonCity
             });
             huntPlate.style.marginTop = 10f;
             huntPlate.style.width = 400f;
-            huntPlate.style.height = 82f;
+            huntPlate.style.height = HuntPlateHeight;
             column.Add(huntPlate);
             huntFade = new Fader(huntPlate);
             huntFade.Set(0f);
@@ -1640,18 +1646,32 @@ namespace NeonCity
 
         private void RefreshHunt(float now, float deltaTime, bool snap)
         {
-            bool hunted = game.Hunted;
-            huntShow = snap ? (hunted ? 1f : 0f)
-                            : Mathf.MoveTowards(huntShow, hunted ? 1f : 0f, deltaTime / 0.2f);
+            // The plate stays after a hunt for as long as the patrol is still
+            // about: it is over, but not for anyone who walks into their sight.
+            bool leaving = game.PatrolLeaving;
+            bool shown = game.Hunted || leaving;
+            huntShow = snap ? (shown ? 1f : 0f)
+                            : Mathf.MoveTowards(huntShow, shown ? 1f : 0f, deltaTime / 0.2f);
             huntFade.Set(huntShow);
-            if (!hunted)
+            if (!shown)
             {
                 huntTitleIndex = -1;
                 return;
             }
 
+            if (leaving != shownLeaving)
+            {
+                // Nobody is after the player now: amber, and no lock to show.
+                shownLeaving = leaving;
+                Color tint = leaving ? Amber : Red;
+                huntTitle.style.color = tint;
+                huntPlate.SetBorder(WithAlpha(tint, 0.55f));
+                huntPlate.style.height = leaving ? HuntPlateShort : HuntPlateHeight;
+            }
+
             NeonHuntState state = game.HuntState;
-            int title = Mathf.Clamp((int)state - 1, 0, HuntText.Length - 1);
+            int title = leaving ? HuntText.Length - 1
+                                : Mathf.Clamp((int)state - 1, 0, HuntText.Length - 2);
             if (title != huntTitleIndex)
             {
                 huntTitleIndex = title;
@@ -1679,7 +1699,8 @@ namespace NeonCity
                 shownHuntState = state;
                 shownFound = found;
                 shownHidden = hidden;
-                string sub = searching ? StayHiddenText[exit]
+                string sub = leaving ? SubLeaving
+                    : searching ? StayHiddenText[exit]
                     : found ? SubFound
                     : state == NeonHuntState.Spotted ? SubSpotted
                     : hidden ? SubHidden
@@ -1698,7 +1719,9 @@ namespace NeonCity
             }
 
             // Close to a lock the meter blinks at 2 Hz.
-            float pulse = lockMeter > 0.75f ? 0.8f + 0.2f * Mathf.Sin(now * (2f * Mathf.PI * 2f)) : 1f;
+            float pulse = leaving ? 0f
+                : lockMeter > 0.75f ? 0.8f + 0.2f * Mathf.Sin(now * (2f * Mathf.PI * 2f))
+                : 1f;
             if (Mathf.Abs(pulse - shownLockPulse) > 0.004f)
             {
                 shownLockPulse = pulse;

@@ -102,7 +102,7 @@ namespace NeonCity
 
         public const float KioskLength = 1.8f;
         public const float KioskDepth = 1f;
-        public const float KioskHeight = 2.5f;
+        public const float KioskHeight = 2.9f;         // with the sign on its roof
         private const float KioskWallGap = 0.06f;
         private const float KioskCornerClearance = 2.2f;
         private const float KioskDumpsterClearance = 3.5f;

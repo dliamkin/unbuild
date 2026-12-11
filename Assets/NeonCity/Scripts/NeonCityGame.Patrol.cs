@@ -40,6 +40,11 @@ namespace NeonCity
         private const float HideGrabTime = 0.6f;
         private const float LockDrain = 1.2f;
 
+        // Giving up is not being gone. Until the officers are back in their
+        // cars and the cars have driven off, they all keep their eyes open.
+        private const float RecognitionTime = 0.5f;     // a second look, then the hunt is on again
+        private const float LeavingRange = 70f;         // further off than this nobody is about any more
+
         private readonly List<PatrolCar> patrolCars = new List<PatrolCar>();
         private NeonHuntState huntState;
         private Vector2 knownPosition;
@@ -50,11 +55,19 @@ namespace NeonCity
         private int leadCar = -1;
         private int flankSide = -1;
         private int pursuerEyes;
+        private bool patrolNear;        // the hunt is off, but somebody of it is still about
+        private float recognition;      // how long they have had the player in sight since
 
         /// <summary>How many people have the player in sight: citizens and patrol.</summary>
-        public int EyesOnPlayer => activeWatcherCount + (hunted ? pursuerEyes : 0);
+        public int EyesOnPlayer => activeWatcherCount + pursuerEyes;
 
         public NeonHuntState HuntState => hunted ? huntState : NeonHuntState.None;
+
+        /// <summary>
+        /// The hunt has been called off, but its cars or officers are still
+        /// near. Seen by one of them now, the player is hunted again.
+        /// </summary>
+        public bool PatrolLeaving => !hunted && patrolNear;
 
         /// <summary>The player is inside a dumpster.</summary>
         public bool Hidden => hiding;
@@ -1493,12 +1506,25 @@ namespace NeonCity
 
         private void UpdatePatrols()
         {
-            if (patrolCars.Count == 0) return;
+            if (patrolCars.Count == 0)
+            {
+                pursuerEyes = 0;
+                patrolNear = false;
+                recognition = 0f;
+                return;
+            }
 
             float deltaTime = Time.deltaTime;
             Vector2 player = new Vector2(playerPosition.x, playerPosition.z);
             bool onRoad = !world.IsOffRoad(player);
             bool warm = false;
+
+            if (!hunted && SeenByLeavingPatrol(player, deltaTime))
+            {
+                // They are there already: nobody has to be told where to come.
+                BeginHunt();
+                onScene = true;
+            }
 
             if (hunted)
             {
@@ -1591,6 +1617,48 @@ namespace NeonCity
 
             huntExitTimer -= deltaTime;
             if (huntExitTimer <= 0f) EndHunt();
+        }
+
+        /// <summary>
+        /// After a hunt. The officers walking back to their cars and the cars,
+        /// parked or driving off, see as they did during it. True once one of
+        /// them has had the player in sight for long enough to be sure. Nobody
+        /// sees into a dumpster, so waiting in one until they are gone is safe,
+        /// and climbing out in front of them is not.
+        /// </summary>
+        private bool SeenByLeavingPatrol(Vector2 player, float deltaTime)
+        {
+            int eyes = 0;
+            foreach (PatrolCar car in patrolCars)
+            {
+                Officer officer = car.Officer;
+                car.Sees = !hiding &&
+                           Vector2.Distance(car.Position, player) < CarSightRange &&
+                           !world.IsSegmentBlocked(car.Position, player);
+                officer.Sees = !hiding && officer.State != OfficerState.Aboard &&
+                               OfficerSees(officer, player);
+                if (car.Sees) eyes++;
+                if (officer.Sees) eyes++;
+            }
+
+            pursuerEyes = eyes;
+            // A little further once they count as near, so it does not flicker.
+            patrolNear = PatrolWithin(player, LeavingRange + (patrolNear ? 8f : 0f));
+            recognition = eyes > 0 ? recognition + deltaTime : 0f;
+            return recognition >= RecognitionTime;
+        }
+
+        /// <summary>Whether a car, or an officer on foot, is closer to a point than this.</summary>
+        private bool PatrolWithin(Vector2 point, float range)
+        {
+            foreach (PatrolCar car in patrolCars)
+            {
+                if (Vector2.Distance(car.Position, point) < range) return true;
+                Officer officer = car.Officer;
+                if (officer.State != OfficerState.Aboard &&
+                    Vector2.Distance(officer.Position, point) < range) return true;
+            }
+            return false;
         }
 
         /// <summary>Takes cars off the street once they have driven out of the player's sight.</summary>
@@ -1689,6 +1757,9 @@ namespace NeonCity
             }
             patrolCars.Clear();
             leadCar = -1;
+            pursuerEyes = 0;
+            patrolNear = false;
+            recognition = 0f;
         }
 
         private void EndHunt()
@@ -1698,6 +1769,9 @@ namespace NeonCity
             suspicion = 55f;
             lockMeter = 0f;
             huntState = NeonHuntState.None;
+            pursuerEyes = 0;
+            recognition = 0f;
+            patrolNear = PatrolWithin(new Vector2(playerPosition.x, playerPosition.z), LeavingRange);
             SaveSoon();
 
             // Nobody vanishes: officers walk back to their cars, which drive off.

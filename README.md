@@ -45,6 +45,8 @@ Patrol cars keep to the street. They follow the lanes, turn at the crossings and
 
 Out of sight, the patrol only knows where your trail leads, and after a few seconds not even that. Dumpsters stand in the alleys. Climb into one unseen and the officers search the place where your trail ends, give up and drive off. Climb in while one of them is watching and they pull you out.
 
+Calling the hunt off is not the same as being gone. The officers walk back to their cars and the cars drive away, and until they have, a plate at the top of the screen says PATROL LEAVING. All of them still keep their eyes open. Let one of them see you for half a second, climbing out of the dumpster or anywhere else, and the hunt is on again at once, with the patrol already there. Wait until the plate has gone.
+
 Three settings on `Assets/NeonCity/NeonCityConfig.asset` shape the chase:
 
 | Setting | Effect |
@@ -57,9 +59,13 @@ Three settings on `Assets/NeonCity/NeonCityConfig.asset` shape the chase:
 
 Every brick you take goes into a bag, and the bag is small. Once it is full the tool takes nothing more until you have sold what you carry.
 
-Kiosks buy bricks. They stand deep in the alleys, far fewer of them than dumpsters, and their orange light shows from the end of the alley. One is always in the block you start beside. Look at the hatch from close by and a prompt beside the crosshair names the two keys that work there. The upper one is E, with what the bag holds and what that fetches. Press it, or click, and the whole bag turns into credits: the bricks fly from the crosshair to your credits, which go up as they land, and the kiosk's lights flare. Rarer colours pay more, and the inventory lists the price of each.
+Kiosks buy bricks. They stand deep in the alleys, far fewer of them than dumpsters, and their orange light shows from the end of the alley. One is always in the block you start beside.
 
-Only what you have sold is safe. A bust costs you the bag, but never your credits. The vendors also pull their shutters down while a patrol is out, so a full bag has to survive the hunt before it can be sold.
+A kiosk is a small booth under a striped awning. A vendor stands behind the counter in front of shelves of bricks and looks up when you come near. The sign on the roof shows what is traded here, bricks for credits, and the board on the front has a bar for each colour of brick, as long as its price.
+
+Look at the booth from close by and a prompt beside the crosshair names the two keys that work there. The upper one is E, with what the bag holds and what that fetches. Press it, or click, and the whole bag turns into credits: the bricks fly from the crosshair to your credits, which go up as they land, the kiosk's lights flare and the vendor waves. Rarer colours pay more, and the inventory lists the price of each.
+
+Only what you have sold is safe. A bust costs you the bag, but never your credits. The vendors also pull their shutters down while a patrol is out, so a full bag has to survive the hunt before it can be sold. The shutters go up again the moment the hunt is called off.
 
 Credits buy upgrades, at the same kiosks.
 
