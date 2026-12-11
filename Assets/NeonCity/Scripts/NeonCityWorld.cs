@@ -79,7 +79,9 @@ namespace NeonCity
         // A part the player has taken bricks from keeps drawing brick by brick
         // out to this distance, so its holes do not close when it would
         // otherwise collapse to a single box. Further away a hole is barely
-        // darker than the wall round it, so nothing is seen to close.
+        // darker than the wall round it, so nothing is seen to close. What
+        // shows behind the bricks has faded to that dark before then
+        // (NeonInteriorFar in NeonInterior.hlsl).
         private const float HoleLodDistance = 160f;
 
         // Lights are chosen up to the light view distance from the viewer and
@@ -133,6 +135,7 @@ namespace NeonCity
         private static readonly int NeonGainId = Shader.PropertyToID("_NeonGain");
         private static readonly int NeonSurfaceId = Shader.PropertyToID("_NeonSurface");
         private static readonly int NeonWindowGlowId = Shader.PropertyToID("_NeonWindowGlow");
+        private static readonly int NeonInteriorsId = Shader.PropertyToID("_NeonInteriors");
 
         private static readonly Vector4[][] Palettes =
         {
@@ -1293,6 +1296,7 @@ namespace NeonCity
             Shader.SetGlobalFloat(NeonGainId, Config.NeonGain);
             Shader.SetGlobalFloat(NeonSurfaceId, Config.SurfaceLight);
             Shader.SetGlobalFloat(NeonWindowGlowId, Config.WindowGlow);
+            Shader.SetGlobalFloat(NeonInteriorsId, Config.Interiors ? 1f : 0f);
 
             boxMaterial.SetFloat(LightReachId,
                 Config.LocalLights ? Config.LightViewDistance + LightReachMargin : 0f);

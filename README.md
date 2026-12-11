@@ -123,6 +123,21 @@ There is no jumping on the ladder or in a dumpster. Under the awning of a kiosk 
 | --- | --- |
 | Jump Height | Metres a jump lifts you. 1 by default, 0 turns jumping off. |
 
+## Behind the bricks
+
+A wall is one brick thick, and a hole in it shows what stands behind. Three courses of brick are a storey, and a storey is divided into bays about four metres wide.
+
+The storey on the street is the frame that carries the building: posts on a grid, beams under the floor above, and a work lamp hanging behind every bay. Every storey above it is rooms, one to a bay: living rooms, bedrooms and kitchens, each with a door at the back and a lamp hanging from the ceiling. A tier that stands on another has rooms from its first storey up, and the top storey takes the courses that are left over, so it is the tall one.
+
+The lit glass bricks in a wall are the windows of the bay behind them. Where a window is lit the lamp behind it is on, where it is dark the room is dark as well, and the odd blue one is a screen somebody left running. The wall tells you what you will find before you open it.
+
+None of this can be entered. It is drawn on the back of the hole, and it changes nothing about what a brick is worth or who sees you take it. From far off a bay is an even glow, and beyond 150 m the back of a hole is dark.
+
+| Setting | Effect |
+| --- | --- |
+| Interiors | Turn off and the back of a hole is dark masonry. |
+| Window Glow | Brightness of the lit glass bricks, and of the lamps behind them. |
+
 ## Saving
 
 The game saves itself. Credits, upgrades, the bag, suspicion and every brick you have taken are written to disk a few seconds after they change, and at once when you sell, buy an upgrade, get busted, open the inventory or a shop, or quit. The next session starts with the same holes in the same walls. It always starts at the same corner, though: where you stood is not kept.
